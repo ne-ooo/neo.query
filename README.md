@@ -13,7 +13,7 @@
 - 🎯 **Zero dependencies** - no transitive dependencies
 - 🔧 **Comprehensive** - parse, stringify, URL utils, filtering
 - ⚡ **Modern** - ESM + CJS, built for 2024+
-- ✅ **230 tests** - 100% passing with full coverage
+- ✅ **273 tests** - 100% passing
 
 ---
 
@@ -108,8 +108,20 @@ interface ParseOptions {
   // Allow dot notation (default: false)
   allowDots?: boolean;
 
-  // Maximum nesting depth (default: 5)
+  // Array format to parse (default: 'bracket')
+  arrayFormat?: ArrayFormat;
+
+  // Separator for 'separator' and 'bracket-separator'; cannot contain & or %
+  arraySeparator?: string;
+
+  // Finite, non-negative maximum nesting depth (default: 5)
   depth?: number;
+
+  // Maximum parameters to parse; use Infinity to disable (default: 1000)
+  parameterLimit?: number;
+
+  // Maximum query string length; use Infinity to disable (default: 100000)
+  maxInputLength?: number;
 }
 ```
 
@@ -167,7 +179,7 @@ interface StringifyOptions {
     | "repeat"
     | "bracket-separator";
 
-  // Array separator for 'separator' and 'bracket-separator' formats (default: ',')
+  // Array separator for aggregate formats; cannot contain & or % (default: ',')
   arraySeparator?: string;
 
   // Allow dot notation (default: false)
@@ -193,8 +205,16 @@ interface StringifyOptions {
 
   // Sort keys alphabetically (default: true)
   sort?: boolean | ((a: string, b: string) => number);
+
+  // Maximum nested object/array depth; use Infinity to disable (default: 20)
+  maxDepth?: number;
 }
 ```
+
+Nested structures take precedence over conflicting scalar values. Therefore,
+both `a=1&a[b]=2` and `a[b]=2&a=1` parse as `{ a: { b: "2" } }`.
+Stringification rejects circular structures and replaces lone UTF-16 surrogates
+with the Unicode replacement character before encoding.
 
 ### parseUrl()
 
@@ -471,6 +491,10 @@ stringify(data, { arrayFormat: "repeat" });
 stringify(data, { arrayFormat: "bracket-separator", arraySeparator: "|" });
 // => 'items[]=a|b|c'
 ```
+
+When indexed input is sparse, parsing compacts the values in ascending index
+order. For example, `items[0]=a&items[2]=c` becomes `{ items: ["a", "c"] }`;
+the missing index does not create a hole.
 
 ### URL Manipulation
 

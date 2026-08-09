@@ -6,6 +6,8 @@
  * Split query string by & or ; separators
  *
  * @param query - Query string to split
+ * @param limit - Maximum number of pairs to return
+ * @param separators - Characters that separate query pairs
  * @returns Array of key-value pair strings
  *
  * @example
@@ -14,11 +16,38 @@
  * splitQuery('foo=bar;baz=qux') // => ['foo=bar', 'baz=qux']
  * ```
  */
-export function splitQuery(query: string): string[] {
-  if (!query) return []
+export function splitQuery(
+  query: string,
+  limit = Number.POSITIVE_INFINITY,
+  separators = '&;'
+): string[] {
+  if (
+    limit !== Number.POSITIVE_INFINITY
+    && (!Number.isSafeInteger(limit) || limit < 0)
+  ) {
+    throw new RangeError('limit must be a non-negative safe integer or Infinity')
+  }
 
-  // Split by & or ; (both are valid separators)
-  return query.split(/[&;]/)
+  if (!query || limit <= 0) return []
+
+  const pairs: string[] = []
+  let pairStart = 0
+
+  // Scan once so the parser never allocates entries beyond its parameter limit.
+  for (let index = 0; index < query.length; index++) {
+    const char = query[index]
+    if (!char || !separators.includes(char)) continue
+
+    pairs.push(query.slice(pairStart, index))
+    if (pairs.length >= limit) return pairs
+    pairStart = index + 1
+  }
+
+  if (pairs.length < limit) {
+    pairs.push(query.slice(pairStart))
+  }
+
+  return pairs
 }
 
 /**

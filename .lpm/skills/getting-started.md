@@ -61,7 +61,9 @@ parse(query, {
   allowDots: false,        // 'user.name=John' → { user: { name: 'John' } }
   arrayFormat: 'bracket',  // How arrays are encoded
   arraySeparator: ',',     // Separator for 'separator' format
-  depth: 5,                // Max nesting depth
+  depth: 5,                // Finite, non-negative max nesting depth
+  parameterLimit: 1000,    // Max parameters; Infinity disables the limit
+  maxInputLength: 100000,  // Max query length; Infinity disables the limit
   decode: true,            // URI decode values
   decoder: undefined,      // Custom decoder function
 })
@@ -135,6 +137,9 @@ parse('items=a&items=b', { arrayFormat: 'repeat' })
 // { items: ['a', 'b'] }
 ```
 
+Sparse numeric indices are compacted in ascending index order. For example,
+`items[0]=a&items[2]=c` parses as `{ items: ['a', 'c'] }`, without an array hole.
+
 ## stringify()
 
 ```typescript
@@ -166,6 +171,7 @@ stringify(obj, {
   encode: true,            // URI encode values
   sort: true,              // Sort keys alphabetically (default)
   strict: true,            // RFC 3986 encoding (default)
+  maxDepth: 20,            // Max nested object/array depth; Infinity disables
   encoder: undefined,      // Custom encoder function
 })
 ```

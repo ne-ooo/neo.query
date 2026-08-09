@@ -46,6 +46,19 @@ describe('stringify - Dot Notation', () => {
   it('should use bracket notation by default', () => {
     expect(stringify({ user: { name: 'John' } })).toBe('user[name]=John')
   })
+
+  it('should encode nested separators instead of creating new parameters', () => {
+    const query = stringify(
+      { outer: { 'a&admin': 'true' } },
+      { allowDots: true }
+    )
+
+    expect(query).toBe('outer.a%26admin=true')
+    expect(parse(query, { allowDots: true })).toEqual({
+      outer: { 'a&admin': 'true' },
+    })
+    expect(parse(query, { allowDots: true }).admin).toBeUndefined()
+  })
 })
 
 describe('stringify - Nested Arrays', () => {
@@ -221,5 +234,23 @@ describe('stringify - Round-trip with parse', () => {
     const parsed = parse(stringified)
 
     expect(parsed).toEqual(original)
+  })
+
+  it('should round-trip literal bracket characters in keys', () => {
+    const original = {
+      'a[b]': 'root',
+      parent: { 'x]y': 'nested' },
+    }
+
+    expect(parse(stringify(original))).toEqual(original)
+  })
+
+  it('should round-trip literal dots when dot notation is enabled', () => {
+    const original = {
+      'a.b': { 'c.d': 'value' },
+    }
+    const options = { allowDots: true }
+
+    expect(parse(stringify(original, options), options)).toEqual(original)
   })
 })

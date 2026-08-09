@@ -3,7 +3,7 @@
  */
 
 import type { StringifiableQuery, StringifyOptions, QueryValue } from '../types.js'
-import { encodeKey, encodeValue } from './encoder.js'
+import { defaultEncoder, encodeKey, encodeValue } from './encoder.js'
 
 /**
  * Default stringify options
@@ -18,6 +18,49 @@ const DEFAULT_OPTIONS: Required<Omit<StringifyOptions, 'encoder'>> = {
   encode: true,
   sort: true,
   strict: true,
+  maxDepth: 20,
+}
+
+interface StringifyContext {
+  ancestors: WeakSet<object>
+  maxDepth: number
+}
+
+function validateStringifyOptions(options: Required<StringifyOptions>): void {
+  if (
+    options.maxDepth !== Number.POSITIVE_INFINITY
+    && (!Number.isSafeInteger(options.maxDepth) || options.maxDepth < 0)
+  ) {
+    throw new RangeError('maxDepth must be a non-negative safe integer or Infinity')
+  }
+
+  if (
+    options.arrayFormat === 'separator'
+    || options.arrayFormat === 'bracket-separator'
+  ) {
+    if (!options.arraySeparator) {
+      throw new RangeError('arraySeparator must not be empty')
+    }
+    if (options.arraySeparator.includes('&') || options.arraySeparator.includes('%')) {
+      throw new RangeError('arraySeparator must not contain & or %')
+    }
+  }
+}
+
+function enterContainer(
+  container: object,
+  depth: number,
+  context: StringifyContext
+): () => void {
+  if (depth > context.maxDepth) {
+    throw new RangeError(`Stringify depth exceeds maxDepth of ${context.maxDepth}`)
+  }
+  if (context.ancestors.has(container)) {
+    throw new TypeError('Cannot stringify a circular structure')
+  }
+
+  context.ancestors.add(container)
+  return () => context.ancestors.delete(container)
 }
 
 /**
@@ -46,6 +89,49 @@ function valueToString(value: QueryValue): string {
   if (typeof value === 'boolean') return value ? 'true' : 'false'
   if (typeof value === 'number') return String(value)
   return String(value)
+}
+
+function encodePathSegment(
+  segment: string,
+  options: Required<StringifyOptions>
+): string {
+  if (!options.encode) return segment
+
+  const encoded = encodeKey(segment, options.strict, options.encoder)
+  return options.allowDots ? encoded.replace(/\./g, '%2E') : encoded
+}
+
+function encodePrimitive(
+  value: QueryValue,
+  options: Required<StringifyOptions>
+): string {
+  const stringValue = valueToString(value)
+  return options.encode
+    ? encodeValue(stringValue, options.strict, options.encoder)
+    : stringValue
+}
+
+function fullyEncode(value: string): string {
+  return Array.from(value, (char) => {
+    const encoded = defaultEncoder(char)
+    return encoded === char
+      ? `%${char.charCodeAt(0).toString(16).toUpperCase()}`
+      : encoded
+  }).join('')
+}
+
+function encodeAggregatePrimitive(
+  value: QueryValue,
+  separator: string,
+  options: Required<StringifyOptions>
+): string {
+  const stringValue = valueToString(value)
+  if (!options.encode) return stringValue
+
+  return stringValue
+    .split(separator)
+    .map((part) => encodeValue(part, options.strict, options.encoder))
+    .join(fullyEncode(separator))
 }
 
 /**
@@ -104,51 +190,59 @@ export function stringify(
     encoder: options.encoder,
   } as Required<StringifyOptions>
 
-  // Get sorted keys
-  const keys = getSortedKeys(obj, opts.sort)
+  validateStringifyOptions(opts)
 
-  // Build query string parts
-  const parts: string[] = []
-
-  for (const key of keys) {
-    const value = obj[key]
-
-    // Skip undefined/null/empty based on options
-    if (shouldSkipValue(value as QueryValue, opts)) {
-      continue
-    }
-
-    // Encode key
-    const encodedKey = opts.encode
-      ? encodeKey(key, opts.strict, opts.encoder)
-      : key
-
-    // Handle arrays
-    if (Array.isArray(value)) {
-      // Stringify array based on format
-      const arrayParts = stringifyArray(encodedKey, value, opts)
-      parts.push(...arrayParts)
-      continue
-    }
-
-    // Handle objects (nested)
-    if (typeof value === 'object' && value !== null) {
-      // Stringify nested object
-      const nestedParts = stringifyNested(encodedKey, value as StringifiableQuery, opts)
-      parts.push(...nestedParts)
-      continue
-    }
-
-    // Handle primitive value
-    const stringValue = valueToString(value as QueryValue)
-    const encodedValue = opts.encode
-      ? encodeValue(stringValue, opts.strict, opts.encoder)
-      : stringValue
-
-    parts.push(`${encodedKey}=${encodedValue}`)
+  const context: StringifyContext = {
+    ancestors: new WeakSet(),
+    maxDepth: opts.maxDepth,
   }
+  const leaveRoot = enterContainer(obj, 0, context)
 
-  return parts.join('&')
+  try {
+    // Get sorted keys
+    const keys = getSortedKeys(obj, opts.sort)
+
+    // Build query string parts
+    const parts: string[] = []
+
+    for (const key of keys) {
+      const value = obj[key]
+
+      // Skip undefined/null/empty based on options
+      if (shouldSkipValue(value as QueryValue, opts)) {
+        continue
+      }
+
+      const encodedKey = encodePathSegment(key, opts)
+
+      // Handle arrays
+      if (Array.isArray(value)) {
+        const arrayParts = stringifyArray(encodedKey, value, opts, context, 1)
+        parts.push(...arrayParts)
+        continue
+      }
+
+      // Handle objects (nested)
+      if (typeof value === 'object' && value !== null) {
+        const nestedParts = stringifyNested(
+          encodedKey,
+          value as StringifiableQuery,
+          opts,
+          context,
+          1
+        )
+        parts.push(...nestedParts)
+        continue
+      }
+
+      const encodedValue = encodePrimitive(value as QueryValue, opts)
+      parts.push(`${encodedKey}=${encodedValue}`)
+    }
+
+    return parts.join('&')
+  } finally {
+    leaveRoot()
+  }
 }
 
 /**
@@ -162,115 +256,95 @@ export function stringify(
 function stringifyArray(
   key: string,
   array: unknown[],
-  options: Required<StringifyOptions>
+  options: Required<StringifyOptions>,
+  context: StringifyContext,
+  depth: number
 ): string[] {
-  const parts: string[] = []
+  const leaveArray = enterContainer(array, depth, context)
 
-  for (let i = 0; i < array.length; i++) {
-    const item = array[i]
+  try {
+    const parts: string[] = []
+    const aggregateFormat = (
+      options.arrayFormat === 'comma'
+      || options.arrayFormat === 'separator'
+      || options.arrayFormat === 'bracket-separator'
+    )
+    const aggregateSeparator = options.arrayFormat === 'comma'
+      ? ','
+      : options.arraySeparator
+    const aggregateValues: string[] = []
 
-    // Skip null/undefined items based on options
-    if (shouldSkipValue(item as QueryValue, options)) {
-      continue
+    for (let i = 0; i < array.length; i++) {
+      const item = array[i]
+
+      if (shouldSkipValue(item as QueryValue, options)) {
+        continue
+      }
+
+      if (typeof item === 'object' && item !== null && !Array.isArray(item)) {
+        const indexedKey = `${key}[${i}]`
+        const nestedParts = stringifyNested(
+          indexedKey,
+          item as StringifiableQuery,
+          options,
+          context,
+          depth + 1
+        )
+        parts.push(...nestedParts)
+        continue
+      }
+
+      if (Array.isArray(item)) {
+        const indexedKey = `${key}[${i}]`
+        const arrayParts = stringifyArray(
+          indexedKey,
+          item,
+          options,
+          context,
+          depth + 1
+        )
+        parts.push(...arrayParts)
+        continue
+      }
+
+      const encodedValue = aggregateFormat
+        ? encodeAggregatePrimitive(
+          item as QueryValue,
+          aggregateSeparator,
+          options
+        )
+        : encodePrimitive(item as QueryValue, options)
+      if (aggregateFormat) {
+        aggregateValues.push(encodedValue)
+        continue
+      }
+
+      switch (options.arrayFormat) {
+        case 'bracket':
+          parts.push(`${key}[]=${encodedValue}`)
+          break
+        case 'index':
+          parts.push(`${key}[${i}]=${encodedValue}`)
+          break
+        case 'repeat':
+          parts.push(`${key}=${encodedValue}`)
+          break
+        default:
+          parts.push(`${key}[]=${encodedValue}`)
+      }
     }
 
-    // Handle objects in arrays (recursively stringify)
-    if (typeof item === 'object' && item !== null && !Array.isArray(item)) {
-      // For objects in arrays, always use indexed notation
-      const indexedKey = `${key}[${i}]`
-      const nestedParts = stringifyNested(indexedKey, item as StringifiableQuery, options)
-      parts.push(...nestedParts)
-      continue
+    if (aggregateValues.length > 0) {
+      const aggregateKey = options.arrayFormat === 'bracket-separator'
+        ? `${key}[]`
+        : key
+      parts.push(`${aggregateKey}=${aggregateValues.join(aggregateSeparator)}`)
     }
 
-    // Handle nested arrays
-    if (Array.isArray(item)) {
-      const indexedKey = `${key}[${i}]`
-      const arrayParts = stringifyArray(indexedKey, item, options)
-      parts.push(...arrayParts)
-      continue
-    }
-
-    const stringValue = valueToString(item as QueryValue)
-    const encodedValue = options.encode
-      ? encodeValue(stringValue, options.strict, options.encoder)
-      : stringValue
-
-    switch (options.arrayFormat) {
-      case 'bracket':
-        // items[]=foo&items[]=bar
-        parts.push(`${key}[]=${encodedValue}`)
-        break
-
-      case 'index':
-        // items[0]=foo&items[1]=bar
-        parts.push(`${key}[${i}]=${encodedValue}`)
-        break
-
-      case 'comma':
-        // items=foo,bar (collected and joined later)
-        // For comma format, we need to collect all values
-        if (i === 0) {
-          const allValues = array
-            .filter((v) => !shouldSkipValue(v as QueryValue, options))
-            .map((v) => {
-              const str = valueToString(v as QueryValue)
-              return options.encode
-                ? encodeValue(str, options.strict, options.encoder)
-                : str
-            })
-            .join(',')
-          parts.push(`${key}=${allValues}`)
-          return parts // Return early since we processed all items
-        }
-        break
-
-      case 'separator':
-        // items=foo|bar (custom separator)
-        if (i === 0) {
-          const allValues = array
-            .filter((v) => !shouldSkipValue(v as QueryValue, options))
-            .map((v) => {
-              const str = valueToString(v as QueryValue)
-              return options.encode
-                ? encodeValue(str, options.strict, options.encoder)
-                : str
-            })
-            .join(options.arraySeparator)
-          parts.push(`${key}=${allValues}`)
-          return parts // Return early
-        }
-        break
-
-      case 'repeat':
-        // items=foo&items=bar
-        parts.push(`${key}=${encodedValue}`)
-        break
-
-      case 'bracket-separator':
-        // items[]=foo|bar
-        if (i === 0) {
-          const allValues = array
-            .filter((v) => !shouldSkipValue(v as QueryValue, options))
-            .map((v) => {
-              const str = valueToString(v as QueryValue)
-              return options.encode
-                ? encodeValue(str, options.strict, options.encoder)
-                : str
-            })
-            .join(options.arraySeparator)
-          parts.push(`${key}[]=${allValues}`)
-          return parts // Return early
-        }
-        break
-
-      default:
-        // Default to bracket format
-        parts.push(`${key}[]=${encodedValue}`)
-    }
+    return parts
+  } finally {
+    leaveArray()
   }
-
-  return parts
 }
 
 /**
@@ -284,51 +358,58 @@ function stringifyArray(
 function stringifyNested(
   prefix: string,
   obj: StringifiableQuery,
-  options: Required<StringifyOptions>
+  options: Required<StringifyOptions>,
+  context: StringifyContext,
+  depth: number
 ): string[] {
-  const parts: string[] = []
-  const keys = getSortedKeys(obj, options.sort)
+  const leaveObject = enterContainer(obj, depth, context)
 
-  for (const key of keys) {
-    const value = obj[key]
+  try {
+    const parts: string[] = []
+    const keys = getSortedKeys(obj, options.sort)
 
-    // Skip null/undefined based on options
-    if (shouldSkipValue(value as QueryValue, options)) {
-      continue
+    for (const key of keys) {
+      const value = obj[key]
+
+      if (shouldSkipValue(value as QueryValue, options)) {
+        continue
+      }
+
+      const encodedSegment = encodePathSegment(key, options)
+      const encodedNestedKey = options.allowDots
+        ? `${prefix}.${encodedSegment}`
+        : `${prefix}[${encodedSegment}]`
+
+      if (Array.isArray(value)) {
+        const arrayParts = stringifyArray(
+          encodedNestedKey,
+          value,
+          options,
+          context,
+          depth + 1
+        )
+        parts.push(...arrayParts)
+        continue
+      }
+
+      if (typeof value === 'object' && value !== null) {
+        const nestedParts = stringifyNested(
+          encodedNestedKey,
+          value as StringifiableQuery,
+          options,
+          context,
+          depth + 1
+        )
+        parts.push(...nestedParts)
+        continue
+      }
+
+      const encodedValue = encodePrimitive(value as QueryValue, options)
+      parts.push(`${encodedNestedKey}=${encodedValue}`)
     }
 
-    // Build nested key
-    const nestedKey = options.allowDots
-      ? `${prefix}.${key}`
-      : `${prefix}[${key}]`
-
-    // Encode the inner key part if needed
-    const encodedNestedKey = options.encode && !options.allowDots
-      ? `${prefix}[${encodeKey(key, options.strict, options.encoder)}]`
-      : nestedKey
-
-    // Handle nested arrays
-    if (Array.isArray(value)) {
-      const arrayParts = stringifyArray(encodedNestedKey, value, options)
-      parts.push(...arrayParts)
-      continue
-    }
-
-    // Handle nested objects (recursive)
-    if (typeof value === 'object' && value !== null) {
-      const nestedParts = stringifyNested(encodedNestedKey, value as StringifiableQuery, options)
-      parts.push(...nestedParts)
-      continue
-    }
-
-    // Handle primitive value
-    const stringValue = valueToString(value as QueryValue)
-    const encodedValue = options.encode
-      ? encodeValue(stringValue, options.strict, options.encoder)
-      : stringValue
-
-    parts.push(`${encodedNestedKey}=${encodedValue}`)
+    return parts
+  } finally {
+    leaveObject()
   }
-
-  return parts
 }

@@ -3,6 +3,12 @@
  */
 
 import type { ParsedQuery } from '../types.js'
+import {
+  createSafeRecord,
+  hasOwn,
+  isBlockedKeySegment,
+  isSafeKeyPath,
+} from '../internal/safe-object.js'
 
 /**
  * Exclude specific keys from a query object
@@ -59,11 +65,15 @@ function excludeNested(obj: ParsedQuery, path: string): void {
   const parts = path.split('.')
   const lastKey = parts[parts.length - 1]!
 
+  if (!isSafeKeyPath(parts)) {
+    return
+  }
+
   // Navigate to parent object
   let current: any = obj
   for (let i = 0; i < parts.length - 1; i++) {
     const part = parts[i]!
-    if (!part || !(part in current)) {
+    if (!part || !hasOwn(current, part)) {
       return // Path doesn't exist
     }
 
@@ -76,7 +86,7 @@ function excludeNested(obj: ParsedQuery, path: string): void {
   }
 
   // Delete the final key
-  if (typeof current === 'object' && current !== null && lastKey in current) {
+  if (typeof current === 'object' && current !== null && hasOwn(current, lastKey)) {
     delete current[lastKey]
   }
 }
@@ -104,8 +114,10 @@ function deepClone(obj: ParsedQuery): ParsedQuery {
   }
 
   // Handle objects
-  const cloned: ParsedQuery = {}
-  for (const key in obj) {
+  const cloned = createSafeRecord<ParsedQuery>()
+  for (const key of Object.keys(obj)) {
+    if (isBlockedKeySegment(key)) continue
+
     const value = obj[key]
     if (typeof value === 'object' && value !== null) {
       cloned[key] = deepClone(value as ParsedQuery)

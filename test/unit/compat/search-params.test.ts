@@ -105,6 +105,36 @@ describe('toSearchParams', () => {
     expect(params.toString()).toContain('email=user%40example.com')
   })
 
+  it('should preserve reserved characters and percent sequences as data', () => {
+    const params = toSearchParams(
+      {
+        ampersand: 'a&b',
+        equals: 'a=b',
+        percent: '%26',
+        plus: 'a+b',
+        space: 'a b',
+      },
+      { encode: false }
+    )
+
+    expect(params.get('ampersand')).toBe('a&b')
+    expect(params.get('equals')).toBe('a=b')
+    expect(params.get('percent')).toBe('%26')
+    expect(params.get('plus')).toBe('a+b')
+    expect(params.get('space')).toBe('a b')
+    expect(params.has('b')).toBe(false)
+  })
+
+  it('should not allow dot-notation keys to inject parameters', () => {
+    const params = toSearchParams(
+      { outer: { 'a&admin': 'true' } },
+      { allowDots: true }
+    )
+
+    expect(params.get('outer.a&admin')).toBe('true')
+    expect(params.has('admin')).toBe(false)
+  })
+
   it('should handle key sorting', () => {
     const params = toSearchParams({ z: '3', a: '1', m: '2' })
 
@@ -194,6 +224,18 @@ describe('fromSearchParams', () => {
 
     // URLSearchParams automatically decodes
     expect(result).toEqual({ email: 'user@example.com' })
+  })
+
+  it('should decode spaces and preserve literal plus signs', () => {
+    const params = new URLSearchParams([
+      ['space', 'hello world'],
+      ['plus', 'a+b'],
+    ])
+
+    expect(fromSearchParams(params)).toEqual({
+      space: 'hello world',
+      plus: 'a+b',
+    })
   })
 
   it('should parse objects in arrays', () => {
@@ -289,6 +331,41 @@ describe('toSearchParams + fromSearchParams round-trip', () => {
     const result = fromSearchParams(params, { allowDots: true })
 
     expect(result).toEqual(original)
+  })
+
+  it('should round-trip reserved characters without adding parameters', () => {
+    const original = {
+      ampersand: 'a&b',
+      equals: 'a=b',
+      percent: '%26',
+      plus: 'a+b',
+      space: 'a b',
+    }
+
+    const params = toSearchParams(original)
+    const result = fromSearchParams(params)
+
+    expect(result).toEqual(original)
+    expect(params.has('b')).toBe(false)
+  })
+
+  it('should round-trip separated array formats', () => {
+    const original = { items: ['a', 'b', 'c'] }
+    const commaOptions = { arrayFormat: 'comma' as const }
+    const separatorOptions = {
+      arrayFormat: 'separator' as const,
+      arraySeparator: '|',
+    }
+
+    expect(
+      fromSearchParams(toSearchParams(original, commaOptions), commaOptions)
+    ).toEqual(original)
+    expect(
+      fromSearchParams(
+        toSearchParams(original, separatorOptions),
+        separatorOptions
+      )
+    ).toEqual(original)
   })
 })
 

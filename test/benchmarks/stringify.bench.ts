@@ -10,7 +10,7 @@
 import { bench, describe } from 'vitest'
 import { stringify as neoStringify } from '../../src/stringify/stringify.js'
 
-// Import competitors
+// Optional comparison packages are skipped when they are unavailable.
 // @ts-ignore
 let qsStringify: any
 // @ts-ignore

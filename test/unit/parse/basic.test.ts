@@ -60,6 +60,13 @@ describe('parse - URI Decoding', () => {
     expect(parse('foo=%E2%9C%93')).toEqual({ foo: '✓' })
   })
 
+  it('should decode form-style plus signs without changing encoded plus signs', () => {
+    expect(parse('message=hello+world&literal=a%2Bb')).toEqual({
+      message: 'hello world',
+      literal: 'a+b',
+    })
+  })
+
   it('should decode keys', () => {
     expect(parse('hello%20world=foo')).toEqual({ 'hello world': 'foo' })
   })
@@ -92,5 +99,37 @@ describe('parse - Duplicate Keys (Arrays)', () => {
   it('should maintain order for duplicate keys', () => {
     const result = parse('foo=first&bar=1&foo=second&foo=third')
     expect(result.foo).toEqual(['first', 'second', 'third'])
+  })
+})
+
+describe('parse - Resource Limits', () => {
+  it('should stop at the default parameter limit', () => {
+    const query = Array.from({ length: 1005 }, (_, index) => `key${index}=value`).join('&')
+    const result = parse(query)
+
+    expect(Object.keys(result)).toHaveLength(1000)
+    expect(result.key999).toBe('value')
+    expect(result.key1000).toBeUndefined()
+  })
+
+  it('should support custom and disabled parameter limits', () => {
+    const query = 'a=1&b=2&c=3'
+
+    expect(parse(query, { parameterLimit: 2 })).toEqual({ a: '1', b: '2' })
+    expect(parse(query, { parameterLimit: Number.POSITIVE_INFINITY })).toEqual({
+      a: '1',
+      b: '2',
+      c: '3',
+    })
+  })
+
+  it('should reject oversized input before parsing it', () => {
+    expect(() => parse('a=123', { maxInputLength: 4 })).toThrow(RangeError)
+    expect(parse('a=1', { maxInputLength: 3 })).toEqual({ a: '1' })
+  })
+
+  it('should reject invalid resource limits', () => {
+    expect(() => parse('a=1', { parameterLimit: -1 })).toThrow(RangeError)
+    expect(() => parse('a=1', { maxInputLength: Number.NaN })).toThrow(RangeError)
   })
 })

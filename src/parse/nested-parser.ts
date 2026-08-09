@@ -3,6 +3,7 @@
  */
 
 import type { ParsedQuery, ParseOptions, QueryValue } from '../types.js'
+import { createSafeRecord, hasOwn } from '../internal/safe-object.js'
 
 /**
  * Check if a key represents a nested path
@@ -150,6 +151,7 @@ export function parseKeySegments(key: string, options: ParseOptions): string[] {
  * @param value - Value to set
  * @param depth - Current depth (for limiting)
  * @param maxDepth - Maximum allowed depth
+ * @param arrayIndices - Next append index for each array-like object
  *
  * @example
  * ```ts
@@ -166,7 +168,8 @@ export function setNestedValue(
   segments: string[],
   value: QueryValue,
   depth: number,
-  maxDepth: number
+  maxDepth: number,
+  arrayIndices: WeakMap<ParsedQuery, number> = new WeakMap()
 ): void {
   // Depth limit check
   if (depth >= maxDepth) {
@@ -182,27 +185,34 @@ export function setNestedValue(
 
     // Handle array push (empty bracket)
     if (key === '') {
-      // Find next available array index
-      const keys = Object.keys(obj)
-      const indices = keys
-        .map((k) => parseInt(k, 10))
-        .filter((n) => !Number.isNaN(n))
-
-      const nextIndex = indices.length > 0 ? Math.max(...indices) + 1 : 0
+      // Maintain a cursor instead of scanning every existing index per value.
+      let nextIndex = arrayIndices.get(obj) ?? 0
+      while (hasOwn(obj, String(nextIndex))) nextIndex++
       obj[String(nextIndex)] = value
+      arrayIndices.set(obj, nextIndex + 1)
     } else {
       // Check if value already exists
-      if (key in obj) {
+      if (hasOwn(obj, key)) {
         const existing = obj[key]
+
+        // Nested structures always win over scalar values, independent of order.
+        if (typeof existing === 'object' && existing !== null && !Array.isArray(existing)) {
+          return
+        }
 
         // Convert to array if not already
         if (Array.isArray(existing)) {
-          existing.push(value)
+          ;(existing as QueryValue[]).push(value)
         } else {
           obj[key] = [existing as QueryValue, value] as QueryValue[]
         }
       } else {
         obj[key] = value
+      }
+
+      if (isArrayIndex(key)) {
+        const nextIndex = Number(key) + 1
+        arrayIndices.set(obj, Math.max(arrayIndices.get(obj) ?? 0, nextIndex))
       }
     }
     return
@@ -213,9 +223,9 @@ export function setNestedValue(
   const key = currentSegment!
 
   // Check if current segment exists
-  if (!(key in obj)) {
+  if (!hasOwn(obj, key)) {
     // Create new nested object
-    obj[key] = {}
+    obj[key] = createSafeRecord<ParsedQuery>()
   }
 
   // Get current value
@@ -224,12 +234,19 @@ export function setNestedValue(
   // Ensure current is an object (not array or primitive)
   if (typeof current !== 'object' || current === null || Array.isArray(current)) {
     // Replace with new object
-    current = {}
+    current = createSafeRecord<ParsedQuery>()
     obj[key] = current
   }
 
   // Recursively set nested value
-  setNestedValue(current as ParsedQuery, restSegments, value, depth + 1, maxDepth)
+  setNestedValue(
+    current as ParsedQuery,
+    restSegments,
+    value,
+    depth + 1,
+    maxDepth,
+    arrayIndices
+  )
 }
 
 /**
@@ -290,9 +307,29 @@ export function shouldConvertToArray(obj: ParsedQuery): boolean {
  * // => ['a', 'b', 'c']  (sorted by index)
  * ```
  */
-export function convertToArray(obj: ParsedQuery): QueryValue[] {
+export function convertToArray(obj: ParsedQuery): ParsedQuery[string][] {
   const keys = Object.keys(obj).map(Number).sort((a, b) => a - b)
-  return keys.map((key) => obj[String(key)] as QueryValue)
+  return keys.map((key) => postProcessValue(obj[String(key)]!))
+}
+
+function postProcessValue(value: ParsedQuery[string]): ParsedQuery[string] {
+  if (Array.isArray(value)) {
+    return value.map((item) => {
+      if (typeof item === 'object' && item !== null) {
+        return postProcessArrays(item as ParsedQuery)
+      }
+      return item
+    }) as ParsedQuery[string]
+  }
+
+  if (typeof value === 'object' && value !== null) {
+    const nested = value as ParsedQuery
+    return shouldConvertToArray(nested)
+      ? convertToArray(nested) as ParsedQuery[string]
+      : postProcessArrays(nested)
+  }
+
+  return value
 }
 
 /**
@@ -302,22 +339,12 @@ export function convertToArray(obj: ParsedQuery): QueryValue[] {
  * @returns Processed object with arrays where appropriate
  */
 export function postProcessArrays(obj: ParsedQuery): ParsedQuery {
-  const result: ParsedQuery = {}
+  const result = createSafeRecord<ParsedQuery>()
 
-  for (const key in obj) {
+  for (const key of Object.keys(obj)) {
     const value = obj[key]
 
-    if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
-      // Check if this object should be an array
-      if (shouldConvertToArray(value as ParsedQuery)) {
-        result[key] = convertToArray(value as ParsedQuery)
-      } else {
-        // Recursively process nested objects
-        result[key] = postProcessArrays(value as ParsedQuery)
-      }
-    } else {
-      result[key] = value
-    }
+    result[key] = postProcessValue(value!) as ParsedQuery[string]
   }
 
   return result

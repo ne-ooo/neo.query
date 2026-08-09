@@ -69,15 +69,31 @@ export interface ParseOptions {
 
   /**
    * Custom array separator (for 'separator' and 'bracket-separator' formats)
+   * Must not be empty or contain '&' or '%'
    * @default ','
    */
   arraySeparator?: string
 
   /**
    * Maximum nesting depth for objects
+   * Must be a finite non-negative safe integer
    * @default 5
    */
   depth?: number
+
+  /**
+   * Maximum number of query parameters to parse
+   * Set to Infinity to disable the limit
+   * @default 1000
+   */
+  parameterLimit?: number
+
+  /**
+   * Maximum accepted query string length
+   * Set to Infinity to disable the limit
+   * @default 100000
+   */
+  maxInputLength?: number
 
   /**
    * Decode URI components
@@ -103,6 +119,7 @@ export interface StringifyOptions {
 
   /**
    * Custom array separator (for 'separator' and 'bracket-separator' formats)
+   * Must not be empty or contain '&' or '%'
    * @default ','
    */
   arraySeparator?: string
@@ -153,6 +170,13 @@ export interface StringifyOptions {
    * @default true
    */
   strict?: boolean
+
+  /**
+   * Maximum nested object/array depth
+   * Set to Infinity to disable the limit
+   * @default 20
+   */
+  maxDepth?: number
 }
 
 /**

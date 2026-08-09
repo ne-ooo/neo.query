@@ -3,6 +3,11 @@
  */
 
 import type { ParsedQuery, ParseOptions, QueryValue } from '../types.js'
+import {
+  createSafeRecord,
+  hasOwn,
+  isSafeKeyPath,
+} from '../internal/safe-object.js'
 import { splitQuery, splitPair } from '../utils/split.js'
 import { decodeValue } from './decoder.js'
 import { parseType } from './type-parser.js'
@@ -24,7 +29,95 @@ const DEFAULT_OPTIONS: Required<Omit<ParseOptions, 'decoder'>> = {
   arrayFormat: 'bracket',
   arraySeparator: ',',
   depth: 5,
+  parameterLimit: 1000,
+  maxInputLength: 100_000,
   decode: true,
+}
+
+function validateLimit(value: number, name: string): void {
+  if (
+    value !== Number.POSITIVE_INFINITY
+    && (!Number.isSafeInteger(value) || value < 0)
+  ) {
+    throw new RangeError(`${name} must be a non-negative safe integer or Infinity`)
+  }
+}
+
+function validateDepth(value: number): void {
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new RangeError('depth must be a finite non-negative safe integer')
+  }
+}
+
+function validateArraySeparator(options: Required<ParseOptions>): void {
+  if (
+    options.arrayFormat !== 'separator'
+    && options.arrayFormat !== 'bracket-separator'
+  ) {
+    return
+  }
+
+  if (!options.arraySeparator) {
+    throw new RangeError('arraySeparator must not be empty')
+  }
+
+  if (options.arraySeparator.includes('&') || options.arraySeparator.includes('%')) {
+    throw new RangeError('arraySeparator must not contain & or %')
+  }
+}
+
+function getPairSeparators(options: Required<ParseOptions>): string {
+  const usesSemicolonAsArraySeparator = (
+    options.arrayFormat === 'separator'
+    || options.arrayFormat === 'bracket-separator'
+  ) && options.arraySeparator.includes(';')
+
+  return usesSemicolonAsArraySeparator ? '&' : '&;'
+}
+
+function splitRawValues(
+  rawKey: string,
+  rawValue: string,
+  options: Required<ParseOptions>
+): string[] {
+  switch (options.arrayFormat) {
+    case 'comma':
+      return rawValue.split(',')
+    case 'separator':
+      return rawValue.split(options.arraySeparator)
+    case 'bracket-separator':
+      return rawKey.endsWith('[]')
+        ? rawValue.split(options.arraySeparator)
+        : [rawValue]
+    default:
+      return [rawValue]
+  }
+}
+
+function isStructuredValue(value: ParsedQuery[string]): boolean {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function setSimpleValue(
+  result: ParsedQuery,
+  key: string,
+  value: QueryValue
+): void {
+  if (!hasOwn(result, key)) {
+    result[key] = value
+    return
+  }
+
+  const existing = result[key]
+
+  // Nested structures always win over scalar values, independent of order.
+  if (isStructuredValue(existing)) return
+
+  if (Array.isArray(existing)) {
+    ;(existing as QueryValue[]).push(value)
+  } else {
+    result[key] = [existing as QueryValue, value]
+  }
 }
 
 /**
@@ -54,6 +147,11 @@ export function parse(query: string, options: ParseOptions = {}): ParsedQuery {
     decoder: options.decoder,
   } as Required<ParseOptions>
 
+  validateDepth(opts.depth)
+  validateLimit(opts.parameterLimit, 'parameterLimit')
+  validateLimit(opts.maxInputLength, 'maxInputLength')
+  validateArraySeparator(opts)
+
   // Strip leading ? or #
   let queryStr = query
   if (queryStr.startsWith('?') || queryStr.startsWith('#')) {
@@ -62,56 +160,48 @@ export function parse(query: string, options: ParseOptions = {}): ParsedQuery {
 
   // Empty query string returns empty object
   if (!queryStr) {
-    return {}
+    return createSafeRecord<ParsedQuery>()
+  }
+
+  if (queryStr.length > opts.maxInputLength) {
+    throw new RangeError(
+      `Query string length exceeds maxInputLength of ${opts.maxInputLength}`
+    )
   }
 
   // Split query string into key-value pairs
-  const pairs = splitQuery(queryStr)
-  const result: ParsedQuery = {}
-
-  // Track keys for array detection
-  const keyCount: Record<string, number> = {}
+  const pairs = splitQuery(
+    queryStr,
+    opts.parameterLimit,
+    getPairSeparators(opts)
+  )
+  const result = createSafeRecord<ParsedQuery>()
+  const arrayIndices = new WeakMap<ParsedQuery, number>()
 
   for (const pair of pairs) {
     if (!pair) continue // Skip empty pairs
 
     const [rawKey, rawValue] = splitPair(pair)
 
-    // Decode key and value if decode option is enabled
-    const key = opts.decode ? decodeValue(rawKey, opts.decoder) : rawKey
-    const value = opts.decode ? decodeValue(rawValue, opts.decoder) : rawValue
+    // Parse structural syntax before decoding so encoded brackets and dots
+    // remain literal key data rather than becoming path delimiters.
+    const nested = isNestedKey(rawKey, opts)
+    const rawSegments = nested ? parseKeySegments(rawKey, opts) : [rawKey]
+    const segments = opts.decode
+      ? rawSegments.map((segment) => decodeValue(segment, opts.decoder))
+      : rawSegments
 
-    // Skip empty keys
-    if (!key) continue
+    const key = segments[0]
+    if (!key || !isSafeKeyPath(segments)) continue
 
-    // Track key occurrences for array detection
-    keyCount[key] = (keyCount[key] || 0) + 1
+    for (const rawPart of splitRawValues(rawKey, rawValue, opts)) {
+      const value = opts.decode ? decodeValue(rawPart, opts.decoder) : rawPart
+      const parsedValue = parseType(value, opts)
 
-    // Parse value type
-    const parsedValue = parseType(value, opts)
-
-    // Check if key is nested (bracket or dot notation)
-    if (isNestedKey(key, opts)) {
-      // Parse key into segments
-      const segments = parseKeySegments(key, opts)
-
-      // Set nested value
-      setNestedValue(result, segments, parsedValue, 0, opts.depth)
-    } else {
-      // Handle simple key (duplicate keys become arrays)
-      if (key in result) {
-        const existing = result[key]
-
-        // Convert to array if not already
-        if (Array.isArray(existing)) {
-          // TypeScript: existing is already an array, push the new value
-          ;(existing as QueryValue[]).push(parsedValue)
-        } else {
-          // Create array with existing value and new value
-          result[key] = [existing as QueryValue, parsedValue] as QueryValue[]
-        }
+      if (nested) {
+        setNestedValue(result, segments, parsedValue, 0, opts.depth, arrayIndices)
       } else {
-        result[key] = parsedValue
+        setSimpleValue(result, key, parsedValue)
       }
     }
   }
