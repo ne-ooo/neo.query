@@ -10,7 +10,7 @@
 import { bench, describe } from 'vitest'
 import { parse as neoParse } from '../../src/parse/parse.js'
 
-// Import competitors (install with: npm install -D qs query-string)
+// Optional comparison packages are skipped when they are unavailable.
 // @ts-ignore - optional dependencies for benchmarking
 let qsParse: any
 // @ts-ignore
@@ -94,6 +94,17 @@ describe('Parse: Arrays', () => {
       queryStringParse(arrays)
     })
   }
+})
+
+describe('Parse: Large bracket arrays', () => {
+  const thousandItems = Array.from(
+    { length: 1000 },
+    (_, index) => `items[]=${index}`
+  ).join('&')
+
+  bench('@lpm.dev/neo.query (1000 bracket items)', () => {
+    neoParse(thousandItems)
+  })
 })
 
 describe('Parse: Complex real-world query', () => {

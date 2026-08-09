@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  LPM_VERSION: "0.73.0"
+
+jobs:
+  verify:
+    name: Node ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - node: "18.20.8"
+            # Some development-only transitive packages require Node 20.
+            # The verification run still proves Node 18 runtime compatibility.
+            install_args: "--no-engine-strict"
+          - node: "22"
+            install_args: ""
+          - node: "24"
+            install_args: ""
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Install LPM
+        run: npm install --global "@lpm-registry/cli@${LPM_VERSION}"
+
+      - name: Install locked dependencies
+        run: >-
+          lpm ci --no-skills --no-editor-setup --no-security-summary
+          ${{ matrix.install_args }}
+
+      - name: Verify lockfile stability
+        run: git diff --exit-code -- package.json lpm.lock
+
+      - name: Run verification gate
+        run: lpm run verify
+
+  release-quality:
+    name: Security and publish check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6
+        with:
+          node-version: "22"
+
+      - name: Install LPM
+        run: npm install --global "@lpm-registry/cli@${LPM_VERSION}"
+
+      - name: Install locked dependencies
+        run: lpm ci --no-skills --no-editor-setup --no-security-summary
+
+      - name: Run security and publish checks
+        run: lpm run publish:check

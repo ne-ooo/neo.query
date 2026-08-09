@@ -130,6 +130,20 @@ describe('parse - Empty Brackets (Array Push)', () => {
       colors: ['red', 'blue', 'green'],
     })
   })
+
+  it('should append after explicit indices without rescanning prior values', () => {
+    expect(parse('items[2]=explicit&items[]=next')).toEqual({
+      items: ['explicit', 'next'],
+    })
+  })
+
+  it('should handle large bracket arrays when the parameter limit is disabled', () => {
+    const query = Array.from({ length: 5000 }, (_, index) => `items[]=${index}`).join('&')
+    const result = parse(query, { parameterLimit: Number.POSITIVE_INFINITY })
+
+    expect(result.items).toHaveLength(5000)
+    expect((result.items as string[])[4999]).toBe('4999')
+  })
 })
 
 describe('parse - Depth Limiting', () => {
@@ -183,6 +197,24 @@ describe('parse - Depth Limiting', () => {
       },
     })
   })
+
+  it('should require a finite non-negative safe integer depth', () => {
+    const invalidDepths = [
+      -1,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      1.5,
+      Number.MAX_SAFE_INTEGER + 1,
+    ]
+
+    for (const depth of invalidDepths) {
+      expect(() => parse('a[b]=value', { depth })).toThrow(RangeError)
+    }
+
+    expect(parse('a[b]=value', { depth: 1 })).toEqual({
+      a: { b: 'value' },
+    })
+  })
 })
 
 describe('parse - Complex Nested Scenarios', () => {
@@ -232,6 +264,29 @@ describe('parse - Complex Nested Scenarios', () => {
         score: 98.5,
       },
     })
+  })
+
+  it('should post-process arrays nested inside array elements', () => {
+    expect(
+      parse('users[0][tags][0]=a&users[0][tags][1]=b')
+    ).toEqual({
+      users: [{ tags: ['a', 'b'] }],
+    })
+  })
+
+  it('should make nested structures win over scalars in either order', () => {
+    const scalarFirst = parse('a=1&a[b]=2')
+    const nestedFirst = parse('a[b]=2&a=1')
+
+    expect(scalarFirst).toEqual({ a: { b: '2' } })
+    expect(nestedFirst).toEqual(scalarFirst)
+  })
+
+  it('should apply shape precedence at deeper paths and array paths', () => {
+    expect(parse('a[b]=1&a[b][c]=2')).toEqual({ a: { b: { c: '2' } } })
+    expect(parse('a[b][c]=2&a[b]=1')).toEqual({ a: { b: { c: '2' } } })
+    expect(parse('a=1&a[]=2')).toEqual({ a: ['2'] })
+    expect(parse('a[]=2&a=1')).toEqual({ a: ['2'] })
   })
 })
 

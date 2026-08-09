@@ -1,0 +1,3 @@
+[tidy]
+# Vitest loads its coverage provider dynamically when --coverage is enabled.
+ignore-unused = ["@vitest/coverage-v8"]

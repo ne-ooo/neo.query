@@ -9,11 +9,15 @@
  * @returns Decoded string
  */
 export function defaultDecoder(str: string): string {
+  // Query strings use application/x-www-form-urlencoded semantics where
+  // literal plus signs represent spaces. Encoded plus signs (%2B) remain +.
+  const normalized = str.replace(/\+/g, ' ')
+
   try {
-    return decodeURIComponent(str)
+    return decodeURIComponent(normalized)
   } catch {
-    // If decoding fails, return original string
-    return str
+    // Preserve malformed percent sequences while retaining form-style spaces.
+    return normalized
   }
 }
 

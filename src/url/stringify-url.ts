@@ -78,8 +78,12 @@ export function stringifyUrl(
   const existingQuery = extract(url)
 
   // Remove query string and hash from base URL
-  const queryStart = url.indexOf('?')
+  const rawQueryStart = url.indexOf('?')
   const hashStart = url.indexOf('#')
+  const queryStart = rawQueryStart !== -1
+    && (hashStart === -1 || rawQueryStart < hashStart)
+    ? rawQueryStart
+    : -1
 
   if (queryStart !== -1) {
     result = url.slice(0, queryStart)

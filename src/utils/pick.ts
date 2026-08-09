@@ -3,6 +3,11 @@
  */
 
 import type { ParsedQuery } from '../types.js'
+import {
+  createSafeRecord,
+  hasOwn,
+  isSafeKeyPath,
+} from '../internal/safe-object.js'
 
 /**
  * Pick specific keys from a query object
@@ -32,7 +37,7 @@ export function pick(query: ParsedQuery, keys: string[]): ParsedQuery {
     return {}
   }
 
-  const result: ParsedQuery = {}
+  const result = createSafeRecord<ParsedQuery>()
 
   // Process each key
   for (const key of keys) {
@@ -41,7 +46,7 @@ export function pick(query: ParsedQuery, keys: string[]): ParsedQuery {
       pickNested(query, key, result)
     } else {
       // Simple key - copy if exists
-      if (key in query) {
+      if (isSafeKeyPath([key]) && hasOwn(query, key)) {
         result[key] = query[key]
       }
     }
@@ -61,7 +66,7 @@ function pickNested(source: ParsedQuery, path: string, target: ParsedQuery): voi
   const parts = path.split('.')
   const firstKey = parts[0]!
 
-  if (!firstKey || !(firstKey in source)) {
+  if (!firstKey || !isSafeKeyPath(parts) || !hasOwn(source, firstKey)) {
     return // Key doesn't exist
   }
 
@@ -75,8 +80,8 @@ function pickNested(source: ParsedQuery, path: string, target: ParsedQuery): voi
     // Only process if source value is an object
     if (typeof sourceValue === 'object' && sourceValue !== null && !Array.isArray(sourceValue)) {
       // Ensure target has nested object
-      if (!(firstKey in target)) {
-        target[firstKey] = {}
+      if (!hasOwn(target, firstKey)) {
+        target[firstKey] = createSafeRecord<ParsedQuery>()
       }
 
       const targetNested = target[firstKey] as ParsedQuery

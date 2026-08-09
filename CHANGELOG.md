@@ -4,7 +4,37 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
-## [0.1.0] - 2026-03-09
+## [Unreleased]
+
+### Added
+
+- Added parser limits for parameter count, input length, and finite nesting depth.
+- Added stringify cycle detection and a configurable maximum depth.
+- Added prototype-pollution regression tests and deterministic generative round-trip tests.
+- Added LPM lint, dependency hygiene, security audit, coverage, build, package smoke-test, and publish-check gates.
+- Added 90% global coverage thresholds.
+- Added CI verification for Node.js 18, 22, and 24 plus a dedicated release-quality job.
+
+### Changed
+
+- Parser results and filtering utilities now use null-prototype dictionaries.
+- Indexed sparse arrays are compacted in ascending numeric order.
+- Package contents now include `.lpm/skills` without publishing unrelated `.lpm` state.
+- Benchmark execution is deterministic and exits after one run.
+- Updated Vitest and its coverage provider to 3.2.7, pinned the Node-18-compatible Vite 6 line, and removed benchmark-only comparison packages from the normal development install.
+
+### Fixed
+
+- Blocked prototype pollution through parsed and filtered key paths.
+- Preserved reserved characters and literal encoded syntax through parsing, stringification, and `URLSearchParams` conversion.
+- Implemented all six advertised array parse formats and recursive nested-array post-processing.
+- Made nested structures win deterministic scalar/nested collisions.
+- Fixed aggregate arrays whose first values are skipped.
+- Fixed query extraction when `?` occurs inside a fragment.
+- Normalized lone UTF-16 surrogates before encoding.
+- Added cycle and depth protection to recursive stringification.
+
+## [1.0.0] - 2026-03-09
 
 ### Added
 
@@ -17,7 +47,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - **`fromSearchParams(params)`** — Convert `URLSearchParams` to parsed query object
 - **`pick(query, keys)`** — Pick specific keys from a parsed query
 - **`exclude(query, keys)`** — Exclude specific keys from a parsed query
-- **Array formats** — `none`, `bracket` (`key[]`), `index` (`key[0]`), `comma`, `separator`, `colon-list-separator`
+- **Array formats** — `bracket` (`key[]`), `index` (`key[0]`), `comma`, `separator`, `repeat`, `bracket-separator`
 - **Type coercion** — parse booleans, numbers, null automatically (opt-in)
 - **Nested objects** — dot notation and bracket notation support
 - Sub-path exports: `/parse`, `/stringify`, `/url`, `/compat`, `/utils`

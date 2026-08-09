@@ -43,6 +43,10 @@ describe('extract', () => {
   it('should handle multiple hash symbols', () => {
     expect(extract('https://example.com/path?foo=bar#hash#nested')).toBe('foo=bar')
   })
+
+  it('should not treat a question mark inside the fragment as a query', () => {
+    expect(extract('/path#fragment?x=1')).toBe('')
+  })
 })
 
 describe('parseUrl', () => {
@@ -160,6 +164,15 @@ describe('parseUrl', () => {
       hash: '',
     })
   })
+
+  it('should preserve question marks inside fragments', () => {
+    expect(parseUrl('/path#fragment?x=1')).toEqual({
+      url: '/path',
+      query: {},
+      queryString: '',
+      hash: '#fragment?x=1',
+    })
+  })
 })
 
 describe('stringifyUrl', () => {
@@ -267,6 +280,12 @@ describe('stringifyUrl', () => {
     })
 
     expect(result).toBe('/path?foo=bar')
+  })
+
+  it('should not reuse question marks found inside an existing fragment', () => {
+    expect(
+      stringifyUrl({ url: '/path#fragment?x=1', query: { next: 2 } })
+    ).toBe('/path?next=2')
   })
 
   it('should preserve existing hash when adding query', () => {

@@ -136,6 +136,24 @@ describe('stringify - Arrays with null/undefined', () => {
   it('should handle arrays with all null/undefined values', () => {
     expect(stringify({ items: [null, undefined, null] })).toBe('')
   })
+
+  it('should aggregate values after skipped leading items', () => {
+    expect(
+      stringify({ items: [null, 'x'] }, { arrayFormat: 'comma' })
+    ).toBe('items=x')
+    expect(
+      stringify(
+        { items: [undefined, 'x'] },
+        { arrayFormat: 'separator', arraySeparator: '|' }
+      )
+    ).toBe('items=x')
+    expect(
+      stringify(
+        { items: [null, 'x'] },
+        { arrayFormat: 'bracket-separator', arraySeparator: '|' }
+      )
+    ).toBe('items[]=x')
+  })
 })
 
 describe('stringify - Multiple Arrays', () => {

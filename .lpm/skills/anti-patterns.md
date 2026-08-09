@@ -111,6 +111,8 @@ parse(userInput, { depth: 3 })
 
 The depth limit prevents stack overflow from maliciously crafted query strings. The default of 5 covers most use cases. Increase it for known-deep structures, but keep it low for user input.
 
+The parser also accepts at most 1,000 parameters and 100,000 characters by default. Only use `parameterLimit: Infinity` or `maxInputLength: Infinity` for trusted input.
+
 Source: `src/parse/nested-parser.ts` — setNestedValue respects depth limit
 
 ### [HIGH] Duplicate keys automatically become arrays — even with just 2 values
@@ -275,7 +277,7 @@ stringify({
 
 Comma and separator formats flatten arrays into a single value (`a,b,c`), which only works for primitive values (strings, numbers). For arrays containing objects, use `bracket` or `index` format.
 
-Source: `src/stringify/stringify.ts` — comma/separator formats return early after first item
+Source: `src/stringify/stringify.ts` — aggregate formats join primitive entries and index nested entries
 
 ### [MEDIUM] Strict encoding encodes more characters than `encodeURIComponent`
 
@@ -304,5 +306,7 @@ stringify({ value: "hello! it's (great)" }, { strict: false })
 ```
 
 Strict mode (default) follows RFC 3986 and encodes `!'()*` in addition to standard characters. This is safer but may cause issues with servers expecting basic encoding. Set `strict: false` for standard `encodeURIComponent` behavior.
+
+Malformed lone UTF-16 surrogates are replaced with `U+FFFD` before encoding. Circular structures throw `TypeError`, and nesting beyond the default `maxDepth: 20` throws `RangeError`.
 
 Source: `src/stringify/encoder.ts` — strictEncoder adds extra character encoding

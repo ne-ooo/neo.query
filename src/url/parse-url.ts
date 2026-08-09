@@ -83,28 +83,19 @@ export function parseUrl(url: string, options?: ParseOptions): ParsedUrl {
   const query = queryString ? parse(queryString, options) : {}
 
   // Find query string and hash positions
-  const queryStart = url.indexOf('?')
+  const rawQueryStart = url.indexOf('?')
   const hashStart = url.indexOf('#')
+  const queryStart = rawQueryStart !== -1
+    && (hashStart === -1 || rawQueryStart < hashStart)
+    ? rawQueryStart
+    : -1
 
   // Extract base URL (without query and hash)
-  let baseUrl = url
-  if (queryStart !== -1) {
-    baseUrl = url.slice(0, queryStart)
-  } else if (hashStart !== -1) {
-    baseUrl = url.slice(0, hashStart)
-  }
+  const baseEnd = queryStart !== -1 ? queryStart : hashStart
+  const baseUrl = baseEnd === -1 ? url : url.slice(0, baseEnd)
 
   // Extract hash fragment
-  let hash = ''
-  if (hashStart !== -1) {
-    // If there's a query string, hash comes after it
-    if (queryStart !== -1 && queryStart < hashStart) {
-      hash = url.slice(hashStart)
-    } else if (queryStart === -1) {
-      // No query string, hash comes directly after base URL
-      hash = url.slice(hashStart)
-    }
-  }
+  const hash = hashStart === -1 ? '' : url.slice(hashStart)
 
   return {
     url: baseUrl,

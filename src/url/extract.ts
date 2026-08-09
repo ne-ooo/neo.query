@@ -31,14 +31,12 @@ export function extract(url: string): string {
 
   // Find the query string start (?)
   const queryStart = url.indexOf('?')
+  const hashStart = url.indexOf('#')
 
-  // No query string found
-  if (queryStart === -1) {
+  // A question mark inside the fragment is fragment data, not a query.
+  if (queryStart === -1 || (hashStart !== -1 && queryStart > hashStart)) {
     return ''
   }
-
-  // Find hash fragment (#)
-  const hashStart = url.indexOf('#', queryStart)
 
   // Extract query string between ? and # (or end of string)
   if (hashStart === -1) {

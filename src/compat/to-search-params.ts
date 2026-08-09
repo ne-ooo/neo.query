@@ -39,11 +39,11 @@ export function toSearchParams(
     return new URLSearchParams()
   }
 
-  // Stringify the query object
-  // Note: We disable encoding since URLSearchParams handles encoding
+  // Encode before parsing the generated string. Passing raw values here would
+  // let &, =, +, and percent sequences change meaning in URLSearchParams.
   const queryString = stringify(query, {
     ...options,
-    encode: false, // URLSearchParams handles encoding
+    encode: true,
   })
 
   // Create URLSearchParams from query string

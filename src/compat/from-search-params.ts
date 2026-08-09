@@ -5,6 +5,32 @@
 import type { ParsedQuery, ParseOptions } from '../types.js'
 import { parse } from '../parse/parse.js'
 
+function getArraySeparator(key: string, options?: ParseOptions): string | undefined {
+  switch (options?.arrayFormat) {
+    case 'comma':
+      return ','
+    case 'separator':
+      return options.arraySeparator ?? ','
+    case 'bracket-separator':
+      return key.endsWith('[]') ? options.arraySeparator ?? ',' : undefined
+    default:
+      return undefined
+  }
+}
+
+function encodeSearchParamValue(
+  key: string,
+  value: string,
+  options?: ParseOptions
+): string {
+  const encoded = encodeURIComponent(value)
+  const separator = getArraySeparator(key, options)
+  if (!separator) return encoded
+
+  const encodedSeparator = encodeURIComponent(separator)
+  return encoded.split(encodedSeparator).join(separator)
+}
+
 /**
  * Convert URLSearchParams to a query object
  *
@@ -43,8 +69,17 @@ export function fromSearchParams(
     return {}
   }
 
-  // Convert URLSearchParams to query string
-  const queryString = params.toString()
+  // Rebuild the query while preserving bracket/dot syntax in decoded keys.
+  // URLSearchParams.toString() percent-encodes brackets, which would make a
+  // structural key indistinguishable from a literal encoded bracket key.
+  const pairs: string[] = []
+  params.forEach((value, key) => {
+    const encodedKey = encodeURIComponent(key)
+      .replace(/%5B/gi, '[')
+      .replace(/%5D/gi, ']')
+    pairs.push(`${encodedKey}=${encodeSearchParamValue(key, value, options)}`)
+  })
+  const queryString = pairs.join('&')
 
   // Parse the query string
   return parse(queryString, options)
