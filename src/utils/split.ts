@@ -3,7 +3,7 @@
  */
 
 /**
- * Split query string by & or ; separators
+ * Split a query string by configured separator characters
  *
  * @param query - Query string to split
  * @param limit - Maximum number of pairs to return
@@ -13,13 +13,15 @@
  * @example
  * ```ts
  * splitQuery('foo=bar&baz=qux') // => ['foo=bar', 'baz=qux']
- * splitQuery('foo=bar;baz=qux') // => ['foo=bar', 'baz=qux']
+ * splitQuery('foo=bar;baz=qux', Infinity, '&;')
+ * // => ['foo=bar', 'baz=qux']
  * ```
  */
 export function splitQuery(
   query: string,
   limit = Number.POSITIVE_INFINITY,
-  separators = '&;'
+  separators = '&',
+  omitEmpty = false
 ): string[] {
   if (
     limit !== Number.POSITIVE_INFINITY
@@ -38,13 +40,17 @@ export function splitQuery(
     const char = query[index]
     if (!char || !separators.includes(char)) continue
 
-    pairs.push(query.slice(pairStart, index))
-    if (pairs.length >= limit) return pairs
+    const pair = query.slice(pairStart, index)
+    if (!omitEmpty || pair) {
+      pairs.push(pair)
+      if (pairs.length >= limit) return pairs
+    }
     pairStart = index + 1
   }
 
   if (pairs.length < limit) {
-    pairs.push(query.slice(pairStart))
+    const pair = query.slice(pairStart)
+    if (!omitEmpty || pair) pairs.push(pair)
   }
 
   return pairs

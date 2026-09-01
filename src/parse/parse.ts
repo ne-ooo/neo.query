@@ -26,6 +26,7 @@ const DEFAULT_OPTIONS: Required<Omit<ParseOptions, 'decoder'>> = {
   parseBooleans: false,
   parseNulls: false,
   allowDots: false,
+  allowSemicolon: false,
   arrayFormat: 'bracket',
   arraySeparator: ',',
   depth: 5,
@@ -33,6 +34,8 @@ const DEFAULT_OPTIONS: Required<Omit<ParseOptions, 'decoder'>> = {
   maxInputLength: 100_000,
   decode: true,
 }
+
+const MAX_PARSE_DEPTH = 100
 
 function validateLimit(value: number, name: string): void {
   if (
@@ -44,8 +47,10 @@ function validateLimit(value: number, name: string): void {
 }
 
 function validateDepth(value: number): void {
-  if (!Number.isSafeInteger(value) || value < 0) {
-    throw new RangeError('depth must be a finite non-negative safe integer')
+  if (!Number.isSafeInteger(value) || value < 0 || value > MAX_PARSE_DEPTH) {
+    throw new RangeError(
+      `depth must be a finite integer between 0 and ${MAX_PARSE_DEPTH}`
+    )
   }
 }
 
@@ -67,12 +72,42 @@ function validateArraySeparator(options: Required<ParseOptions>): void {
 }
 
 function getPairSeparators(options: Required<ParseOptions>): string {
+  if (!options.allowSemicolon) return '&'
+
   const usesSemicolonAsArraySeparator = (
     options.arrayFormat === 'separator'
     || options.arrayFormat === 'bracket-separator'
   ) && options.arraySeparator.includes(';')
 
   return usesSemicolonAsArraySeparator ? '&' : '&;'
+}
+
+function getPairScanLimit(parameterLimit: number): number {
+  if (
+    parameterLimit === Number.POSITIVE_INFINITY
+    || parameterLimit === Number.MAX_SAFE_INTEGER
+  ) {
+    return parameterLimit
+  }
+
+  return parameterLimit + 1
+}
+
+export function normalizeParseOptions(
+  options: ParseOptions = {}
+): Required<ParseOptions> {
+  const normalized: Required<ParseOptions> = {
+    ...DEFAULT_OPTIONS,
+    ...options,
+    decoder: options.decoder,
+  } as Required<ParseOptions>
+
+  validateDepth(normalized.depth)
+  validateLimit(normalized.parameterLimit, 'parameterLimit')
+  validateLimit(normalized.maxInputLength, 'maxInputLength')
+  validateArraySeparator(normalized)
+
+  return normalized
 }
 
 function splitRawValues(
@@ -140,17 +175,7 @@ function setSimpleValue(
  * ```
  */
 export function parse(query: string, options: ParseOptions = {}): ParsedQuery {
-  // Merge with defaults
-  const opts: Required<ParseOptions> = {
-    ...DEFAULT_OPTIONS,
-    ...options,
-    decoder: options.decoder,
-  } as Required<ParseOptions>
-
-  validateDepth(opts.depth)
-  validateLimit(opts.parameterLimit, 'parameterLimit')
-  validateLimit(opts.maxInputLength, 'maxInputLength')
-  validateArraySeparator(opts)
+  const opts = normalizeParseOptions(options)
 
   // Strip leading ? or #
   let queryStr = query
@@ -172,9 +197,18 @@ export function parse(query: string, options: ParseOptions = {}): ParsedQuery {
   // Split query string into key-value pairs
   const pairs = splitQuery(
     queryStr,
-    opts.parameterLimit,
-    getPairSeparators(opts)
+    getPairScanLimit(opts.parameterLimit),
+    getPairSeparators(opts),
+    true
   )
+  if (
+    opts.parameterLimit !== Number.POSITIVE_INFINITY
+    && pairs.length > opts.parameterLimit
+  ) {
+    throw new RangeError(
+      `Query parameter count exceeds parameterLimit of ${opts.parameterLimit}`
+    )
+  }
   const result = createSafeRecord<ParsedQuery>()
   const arrayIndices = new WeakMap<ParsedQuery, number>()
 

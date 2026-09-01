@@ -8,25 +8,54 @@
  */
 
 import { bench, describe } from 'vitest'
+import qs from 'qs'
+import queryString from 'query-string'
 import { stringify as neoStringify } from '../../src/stringify/stringify.js'
 
-// Optional comparison packages are skipped when they are unavailable.
-// @ts-ignore
-let qsStringify: any
-// @ts-ignore
-let queryStringStringify: any
+const qsStringify = qs.stringify
+const queryStringStringify = queryString.stringify
 
-try {
-  qsStringify = require('qs').stringify
-} catch {
-  console.warn('qs not installed - skipping qs benchmarks')
-}
+describe('Stringify: Scaling regressions', () => {
+  for (const size of [1_000, 10_000, 100_000]) {
+    const values = Array.from({ length: size }, (_, index) => `value-${index}`)
 
-try {
-  queryStringStringify = require('query-string').stringify
-} catch {
-  console.warn('query-string not installed - skipping query-string benchmarks')
-}
+    bench(`bracket array (${size.toLocaleString()} items)`, () => {
+      neoStringify({ values })
+    })
+
+    bench(`comma array (${size.toLocaleString()} items)`, () => {
+      neoStringify({ values }, { arrayFormat: 'comma' })
+    })
+  }
+
+  const embeddedSeparators = Array.from(
+    { length: 10_000 },
+    (_, index) => `value,${index}`
+  )
+  bench('comma array (10,000 items containing commas)', () => {
+    neoStringify(
+      { values: embeddedSeparators },
+      { arrayFormat: 'comma' }
+    )
+  })
+
+  for (const size of [1_000, 10_000, 100_000]) {
+    const ascii = 'x'.repeat(size)
+    bench(`well-formed ASCII value (${size.toLocaleString()} chars)`, () => {
+      neoStringify({ value: ascii })
+    })
+  }
+
+  const unicode = '你好🚀'.repeat(10_000)
+  bench('well-formed Unicode value (40,000 UTF-16 units)', () => {
+    neoStringify({ value: unicode })
+  })
+
+  const malformed = `${'x'.repeat(10_000)}\uD800${'y'.repeat(10_000)}`
+  bench('malformed-surrogate repair (20,001 UTF-16 units)', () => {
+    neoStringify({ value: malformed })
+  })
+})
 
 describe('Stringify: Simple objects', () => {
   const simple = { foo: 'bar', baz: 'qux', hello: 'world' }

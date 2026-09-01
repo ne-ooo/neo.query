@@ -13,7 +13,7 @@ globs:
 
 ## Overview
 
-neo.query is a zero-dependency URL query string parser/stringifier. 62% smaller than `qs` (16.5 KB vs 43 KB), 20-40% faster, tree-shakeable, TypeScript-first. Supports nested objects, 6 array formats, type parsing, and URL manipulation.
+neo.query is a runtime dependency-free, tree-shakeable, TypeScript-first URL query string parser/stringifier. It supports nested objects, 6 array formats, type parsing, URL manipulation, and explicit resource limits.
 
 ## Quick Start
 
@@ -58,16 +58,21 @@ parse(query, {
   parseNumbers: false,     // '42' → 42 when true
   parseBooleans: false,    // 'true' → true when true
   parseNulls: false,       // 'null' → null when true
-  allowDots: false,        // 'user.name=John' → { user: { name: 'John' } }
+  allowDots: false,        // Set true to parse user.name as a nested path
+  allowSemicolon: false,   // Set true only for legacy ';' parameter delimiters
   arrayFormat: 'bracket',  // How arrays are encoded
   arraySeparator: ',',     // Separator for 'separator' format
-  depth: 5,                // Finite, non-negative max nesting depth
-  parameterLimit: 1000,    // Max parameters; Infinity disables the limit
+  depth: 5,                // Max nesting depth; integer from 0 through 100
+  parameterLimit: 1000,    // Overflow throws; Infinity disables the limit
   maxInputLength: 100000,  // Max query length; Infinity disables the limit
   decode: true,            // URI decode values
   decoder: undefined,      // Custom decoder function
 })
 ```
+
+The parser uses `&` as its default delimiter to match modern WHATWG behavior.
+Input beyond `parameterLimit` or `maxInputLength` throws `RangeError` instead of
+returning a silently truncated result.
 
 ### Type Parsing
 
@@ -164,14 +169,14 @@ stringify({ user: { name: 'John', age: 30 } })
 stringify(obj, {
   arrayFormat: 'bracket',  // 'bracket' | 'index' | 'comma' | 'separator' | 'repeat' | 'bracket-separator'
   arraySeparator: ',',     // For 'separator' format
-  allowDots: false,        // user.name=John instead of user[name]=John
+  allowDots: false,        // Set true to stringify nested paths with dots
   skipNull: true,          // Skip null values (default)
   skipUndefined: true,     // Skip undefined values (default)
   skipEmptyString: false,  // Skip empty strings
   encode: true,            // URI encode values
   sort: true,              // Sort keys alphabetically (default)
   strict: true,            // RFC 3986 encoding (default)
-  maxDepth: 20,            // Max nested object/array depth; Infinity disables
+  maxDepth: 20,            // Max depth; integer from 0 through 100
   encoder: undefined,      // Custom encoder function
 })
 ```

@@ -17,6 +17,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 
+- Query parsing now uses only `&` as the default parameter delimiter;
+  `allowSemicolon: true` opts into legacy semicolon delimiters.
+- Parameter-limit overflow now throws instead of silently truncating input.
+- Parser and stringifier depth settings are capped at 100 so accepted options
+  cannot trigger uncontrolled recursion.
+- Benchmark comparison packages are pinned and required, and benchmark claims
+  now use dated, reproducible results.
 - Parser results and filtering utilities now use null-prototype dictionaries.
 - Indexed sparse arrays are compacted in ascending numeric order.
 - Package contents now include `.lpm/skills` without publishing unrelated `.lpm` state.
@@ -25,6 +32,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- Composed dot notation with bracket/index array paths in both directions.
+- Made recursive public value types represent nested arrays supported at runtime.
+- Removed large-array call-argument overflows during stringification.
+- Applied `URLSearchParams` limits while iterating instead of after rebuilding
+  the complete encoded input.
+- Avoided rebuilding well-formed strings during encoding and cached aggregate
+  separators per array.
 - Blocked prototype pollution through parsed and filtered key paths.
 - Preserved reserved characters and literal encoded syntax through parsing, stringification, and `URLSearchParams` conversion.
 - Implemented all six advertised array parse formats and recursive nested-array post-processing.

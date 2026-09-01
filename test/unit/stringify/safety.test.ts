@@ -40,5 +40,11 @@ describe('stringify - Safety', () => {
       stringify({ nested: { value: 'x' } }, { maxDepth: 1 })
     ).toBe('nested[value]=x')
     expect(() => stringify({ value: 'x' }, { maxDepth: -1 })).toThrow(RangeError)
+    expect(() => stringify({ value: 'x' }, { maxDepth: 101 })).toThrow(
+      'maxDepth must be an integer between 0 and 100'
+    )
+    expect(() => stringify({ value: 'x' }, { maxDepth: Infinity })).toThrow(
+      'maxDepth must be an integer between 0 and 100'
+    )
   })
 })

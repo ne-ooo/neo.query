@@ -21,17 +21,26 @@ const DEFAULT_OPTIONS: Required<Omit<StringifyOptions, 'encoder'>> = {
   maxDepth: 20,
 }
 
+const MAX_STRINGIFY_DEPTH = 100
+
 interface StringifyContext {
   ancestors: WeakSet<object>
   maxDepth: number
 }
 
+interface AggregateEncodingContext {
+  encodedSeparator: string | undefined
+}
+
 function validateStringifyOptions(options: Required<StringifyOptions>): void {
   if (
-    options.maxDepth !== Number.POSITIVE_INFINITY
-    && (!Number.isSafeInteger(options.maxDepth) || options.maxDepth < 0)
+    !Number.isSafeInteger(options.maxDepth)
+    || options.maxDepth < 0
+    || options.maxDepth > MAX_STRINGIFY_DEPTH
   ) {
-    throw new RangeError('maxDepth must be a non-negative safe integer or Infinity')
+    throw new RangeError(
+      `maxDepth must be an integer between 0 and ${MAX_STRINGIFY_DEPTH}`
+    )
   }
 
   if (
@@ -123,15 +132,25 @@ function fullyEncode(value: string): string {
 function encodeAggregatePrimitive(
   value: QueryValue,
   separator: string,
+  aggregateContext: AggregateEncodingContext,
   options: Required<StringifyOptions>
 ): string {
   const stringValue = valueToString(value)
   if (!options.encode) return stringValue
+  if (!stringValue.includes(separator)) {
+    return encodeValue(stringValue, options.strict, options.encoder)
+  }
+
+  aggregateContext.encodedSeparator ??= fullyEncode(separator)
 
   return stringValue
     .split(separator)
     .map((part) => encodeValue(part, options.strict, options.encoder))
-    .join(fullyEncode(separator))
+    .join(aggregateContext.encodedSeparator)
+}
+
+function appendParts(target: string[], source: string[]): void {
+  for (const part of source) target.push(part)
 }
 
 /**
@@ -218,7 +237,7 @@ export function stringify(
       // Handle arrays
       if (Array.isArray(value)) {
         const arrayParts = stringifyArray(encodedKey, value, opts, context, 1)
-        parts.push(...arrayParts)
+        appendParts(parts, arrayParts)
         continue
       }
 
@@ -231,7 +250,7 @@ export function stringify(
           context,
           1
         )
-        parts.push(...nestedParts)
+        appendParts(parts, nestedParts)
         continue
       }
 
@@ -272,6 +291,9 @@ function stringifyArray(
     const aggregateSeparator = options.arrayFormat === 'comma'
       ? ','
       : options.arraySeparator
+    const aggregateContext: AggregateEncodingContext = {
+      encodedSeparator: undefined,
+    }
     const aggregateValues: string[] = []
 
     for (let i = 0; i < array.length; i++) {
@@ -290,7 +312,7 @@ function stringifyArray(
           context,
           depth + 1
         )
-        parts.push(...nestedParts)
+        appendParts(parts, nestedParts)
         continue
       }
 
@@ -303,7 +325,7 @@ function stringifyArray(
           context,
           depth + 1
         )
-        parts.push(...arrayParts)
+        appendParts(parts, arrayParts)
         continue
       }
 
@@ -311,6 +333,7 @@ function stringifyArray(
         ? encodeAggregatePrimitive(
           item as QueryValue,
           aggregateSeparator,
+          aggregateContext,
           options
         )
         : encodePrimitive(item as QueryValue, options)
@@ -388,7 +411,7 @@ function stringifyNested(
           context,
           depth + 1
         )
-        parts.push(...arrayParts)
+        appendParts(parts, arrayParts)
         continue
       }
 
@@ -400,7 +423,7 @@ function stringifyNested(
           context,
           depth + 1
         )
-        parts.push(...nestedParts)
+        appendParts(parts, nestedParts)
         continue
       }
 

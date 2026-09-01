@@ -3,7 +3,7 @@
  */
 
 import type { ParsedQuery, ParseOptions } from '../types.js'
-import { parse } from '../parse/parse.js'
+import { normalizeParseOptions, parse } from '../parse/parse.js'
 
 function getArraySeparator(key: string, options?: ParseOptions): string | undefined {
   switch (options?.arrayFormat) {
@@ -69,18 +69,37 @@ export function fromSearchParams(
     return {}
   }
 
+  const normalizedOptions = normalizeParseOptions(options)
+
   // Rebuild the query while preserving bracket/dot syntax in decoded keys.
   // URLSearchParams.toString() percent-encodes brackets, which would make a
   // structural key indistinguishable from a literal encoded bracket key.
   const pairs: string[] = []
+  let encodedLength = 0
   params.forEach((value, key) => {
+    if (pairs.length >= normalizedOptions.parameterLimit) {
+      throw new RangeError(
+        `Query parameter count exceeds parameterLimit of ${normalizedOptions.parameterLimit}`
+      )
+    }
+
     const encodedKey = encodeURIComponent(key)
       .replace(/%5B/gi, '[')
       .replace(/%5D/gi, ']')
-    pairs.push(`${encodedKey}=${encodeSearchParamValue(key, value, options)}`)
+    const pair = `${encodedKey}=${encodeSearchParamValue(key, value, options)}`
+    const nextLength = encodedLength + (pairs.length === 0 ? 0 : 1) + pair.length
+
+    if (nextLength > normalizedOptions.maxInputLength) {
+      throw new RangeError(
+        `Query string length exceeds maxInputLength of ${normalizedOptions.maxInputLength}`
+      )
+    }
+
+    pairs.push(pair)
+    encodedLength = nextLength
   })
   const queryString = pairs.join('&')
 
   // Parse the query string
-  return parse(queryString, options)
+  return parse(queryString, normalizedOptions)
 }

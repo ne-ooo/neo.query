@@ -25,6 +25,14 @@ describe('stringify - Array Format: bracket', () => {
       'items[]=foo&items[]=42&items[]=true'
     )
   })
+
+  it('should stringify very large arrays without spreading call arguments', () => {
+    const values = Array.from({ length: 150_000 }, (_, index) => String(index))
+    const result = stringify({ items: values })
+
+    expect(result.startsWith('items[]=0&items[]=1&')).toBe(true)
+    expect(result.endsWith('items[]=149999')).toBe(true)
+  })
 })
 
 describe('stringify - Array Format: index', () => {
@@ -153,6 +161,17 @@ describe('stringify - Arrays with null/undefined', () => {
         { arrayFormat: 'bracket-separator', arraySeparator: '|' }
       )
     ).toBe('items[]=x')
+  })
+
+  it('should not encode separators when aggregate arrays emit no primitives', () => {
+    const longSeparator = 'x'.repeat(100_000)
+    const options = {
+      arrayFormat: 'separator' as const,
+      arraySeparator: longSeparator,
+    }
+
+    expect(stringify({ items: [] }, options)).toBe('')
+    expect(stringify({ items: [null, undefined] }, options)).toBe('')
   })
 })
 

@@ -81,6 +81,43 @@ describe('parse - Dot Notation', () => {
       },
     })
   })
+
+  it('should compose dot notation with indexed arrays', () => {
+    expect(
+      parse('user.tags[0]=a&user.tags[1]=b', {
+        allowDots: true,
+        arrayFormat: 'index',
+      })
+    ).toEqual({ user: { tags: ['a', 'b'] } })
+  })
+
+  it('should compose indexed arrays with following dot segments', () => {
+    expect(
+      parse('users[0].name=Alice&users[1].name=Bob', {
+        allowDots: true,
+        arrayFormat: 'index',
+      })
+    ).toEqual({ users: [{ name: 'Alice' }, { name: 'Bob' }] })
+  })
+
+  it('should parse deep mixed bracket and dot paths', () => {
+    expect(parse('a.b[0].c[d].e=value', { allowDots: true })).toEqual({
+      a: { b: [{ c: { d: { e: 'value' } } }] },
+    })
+  })
+
+  it('should preserve encoded dots and brackets as literal key data', () => {
+    expect(
+      parse('user.literal%2Ekey=value&user.encoded%5Bkey%5D=other', {
+        allowDots: true,
+      })
+    ).toEqual({
+      user: {
+        'literal.key': 'value',
+        'encoded[key]': 'other',
+      },
+    })
+  })
 })
 
 describe('parse - Array Indices', () => {
@@ -204,6 +241,7 @@ describe('parse - Depth Limiting', () => {
       Number.NaN,
       Number.POSITIVE_INFINITY,
       1.5,
+      101,
       Number.MAX_SAFE_INTEGER + 1,
     ]
 

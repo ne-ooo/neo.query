@@ -3,7 +3,22 @@
  */
 
 import { describe, it, expect } from 'vitest'
-import { pick, exclude } from '../../../src/utils/index.js'
+import { exclude, pick, splitPair, splitQuery } from '../../../src/utils/index.js'
+
+describe('query splitting', () => {
+  it('should default to the modern ampersand delimiter', () => {
+    expect(splitQuery('a=1&b=2')).toEqual(['a=1', 'b=2'])
+    expect(splitQuery('a=1;b=2')).toEqual(['a=1;b=2'])
+  })
+
+  it('should allow explicit legacy separator characters', () => {
+    expect(splitQuery('a=1;b=2', Infinity, '&;')).toEqual(['a=1', 'b=2'])
+  })
+
+  it('should split pairs at only the first equals sign', () => {
+    expect(splitPair('key=a=b')).toEqual(['key', 'a=b'])
+  })
+})
 
 describe('pick', () => {
   it('should pick simple keys', () => {

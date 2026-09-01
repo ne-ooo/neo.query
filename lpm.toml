@@ -1,3 +1,9 @@
 [tidy]
-# Vitest loads its coverage provider dynamically when --coverage is enabled.
-ignore-unused = ["@vitest/coverage-v8"]
+# Vitest loads its coverage provider dynamically. The comparison libraries are
+# imported only by benchmark files, which are outside the production graph.
+ignore-unused = ["@types/qs", "@vitest/coverage-v8", "qs", "query-string"]
+
+[[policy.typosquat.allow]]
+package = "query-string"
+similar-to = "querystring"
+reason = "Intentional, pinned comparison library used by the benchmark suite"

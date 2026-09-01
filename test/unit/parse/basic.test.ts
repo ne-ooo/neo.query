@@ -32,13 +32,31 @@ describe('parse - Basic Functionality', () => {
     expect(parse('foo=bar=baz=qux')).toEqual({ foo: 'bar=baz=qux' })
   })
 
-  it('should handle both & and ; separators', () => {
+  it('should use ampersands as the default parameter separator', () => {
     expect(parse('foo=bar&baz=qux')).toEqual({ foo: 'bar', baz: 'qux' })
-    expect(parse('foo=bar;baz=qux')).toEqual({ foo: 'bar', baz: 'qux' })
-    expect(parse('foo=bar&baz=qux;quux=corge')).toEqual({
+    expect(parse('foo=bar;baz=qux')).toEqual({ foo: 'bar;baz=qux' })
+  })
+
+  it('should require an explicit option for legacy semicolon separators', () => {
+    expect(parse('foo=bar;baz=qux', { allowSemicolon: true })).toEqual({
+      foo: 'bar',
+      baz: 'qux',
+    })
+    expect(parse('foo=bar&baz=qux;quux=corge', { allowSemicolon: true })).toEqual({
       foo: 'bar',
       baz: 'qux',
       quux: 'corge',
+    })
+  })
+
+  it('should reject parameter-limit overflow instead of truncating input', () => {
+    expect(parse('a=1&b=2', { parameterLimit: 2 })).toEqual({ a: '1', b: '2' })
+    expect(() => parse('a=1&b=2&c=3', { parameterLimit: 2 })).toThrow(
+      'Query parameter count exceeds parameterLimit of 2'
+    )
+    expect(parse('&&a=1&&b=2&&', { parameterLimit: 2 })).toEqual({
+      a: '1',
+      b: '2',
     })
   })
 
@@ -103,19 +121,25 @@ describe('parse - Duplicate Keys (Arrays)', () => {
 })
 
 describe('parse - Resource Limits', () => {
-  it('should stop at the default parameter limit', () => {
+  it('should reject input beyond the default parameter limit', () => {
     const query = Array.from({ length: 1005 }, (_, index) => `key${index}=value`).join('&')
-    const result = parse(query)
+    const accepted = Array.from(
+      { length: 1000 },
+      (_, index) => `key${index}=value`
+    ).join('&')
 
-    expect(Object.keys(result)).toHaveLength(1000)
-    expect(result.key999).toBe('value')
-    expect(result.key1000).toBeUndefined()
+    expect(Object.keys(parse(accepted))).toHaveLength(1000)
+    expect(() => parse(query)).toThrow(
+      'Query parameter count exceeds parameterLimit of 1000'
+    )
   })
 
   it('should support custom and disabled parameter limits', () => {
     const query = 'a=1&b=2&c=3'
 
-    expect(parse(query, { parameterLimit: 2 })).toEqual({ a: '1', b: '2' })
+    expect(() => parse(query, { parameterLimit: 2 })).toThrow(
+      'Query parameter count exceeds parameterLimit of 2'
+    )
     expect(parse(query, { parameterLimit: Number.POSITIVE_INFINITY })).toEqual({
       a: '1',
       b: '2',

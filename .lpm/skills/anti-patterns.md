@@ -94,7 +94,7 @@ Wrong:
 // AI creates deeply nested structures without increasing depth
 parse('a[b][c][d][e][f][g]=value')
 // Expected: { a: { b: { c: { d: { e: { f: { g: 'value' } } } } } } }
-// Actual: { a: { b: { c: { d: { 'e.f.g': 'value' } } } } }
+// Actual: { a: { b: { c: { d: { e: { 'f.g': 'value' } } } } } }
 // Beyond depth 5, remaining path is flattened to a dot-separated key!
 ```
 
@@ -109,9 +109,9 @@ parse('a[b][c][d][e][f][g]=value', { depth: 10 })
 parse(userInput, { depth: 3 })
 ```
 
-The depth limit prevents stack overflow from maliciously crafted query strings. The default of 5 covers most use cases. Increase it for known-deep structures, but keep it low for user input.
+The depth limit prevents stack overflow from maliciously crafted query strings. The default of 5 covers most use cases. Increase it for known-deep structures, but keep it low for user input. Valid depth settings range from 0 through 100.
 
-The parser also accepts at most 1,000 parameters and 100,000 characters by default. Only use `parameterLimit: Infinity` or `maxInputLength: Infinity` for trusted input.
+The parser also accepts at most 1,000 parameters and 100,000 characters by default. It throws `RangeError` when either limit is exceeded. Only use `parameterLimit: Infinity` or `maxInputLength: Infinity` for trusted input.
 
 Source: `src/parse/nested-parser.ts` — setNestedValue respects depth limit
 
@@ -307,6 +307,6 @@ stringify({ value: "hello! it's (great)" }, { strict: false })
 
 Strict mode (default) follows RFC 3986 and encodes `!'()*` in addition to standard characters. This is safer but may cause issues with servers expecting basic encoding. Set `strict: false` for standard `encodeURIComponent` behavior.
 
-Malformed lone UTF-16 surrogates are replaced with `U+FFFD` before encoding. Circular structures throw `TypeError`, and nesting beyond the default `maxDepth: 20` throws `RangeError`.
+Malformed lone UTF-16 surrogates are replaced with `U+FFFD` before encoding. Circular structures throw `TypeError`, and nesting beyond the configured `maxDepth` throws `RangeError`. Valid `maxDepth` settings range from 0 through 100.
 
 Source: `src/stringify/encoder.ts` — strictEncoder adds extra character encoding

@@ -3,9 +3,31 @@
  */
 
 function toWellFormedString(value: string): string {
-  let result = ''
-
   for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index)
+
+    if (code >= 0xD800 && code <= 0xDBFF) {
+      const next = value.charCodeAt(index + 1)
+      if (next >= 0xDC00 && next <= 0xDFFF) {
+        index++
+        continue
+      }
+
+      return repairMalformedSurrogates(value, index)
+    }
+
+    if (code >= 0xDC00 && code <= 0xDFFF) {
+      return repairMalformedSurrogates(value, index)
+    }
+  }
+
+  return value
+}
+
+function repairMalformedSurrogates(value: string, start: number): string {
+  let result = value.slice(0, start)
+
+  for (let index = start; index < value.length; index++) {
     const code = value.charCodeAt(index)
 
     if (code >= 0xD800 && code <= 0xDBFF) {

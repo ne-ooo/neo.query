@@ -8,25 +8,37 @@
  */
 
 import { bench, describe } from 'vitest'
+import qs from 'qs'
+import queryString from 'query-string'
+import { fromSearchParams } from '../../src/compat/from-search-params.js'
 import { parse as neoParse } from '../../src/parse/parse.js'
 
-// Optional comparison packages are skipped when they are unavailable.
-// @ts-ignore - optional dependencies for benchmarking
-let qsParse: any
-// @ts-ignore
-let queryStringParse: any
+const qsParse = qs.parse
+const queryStringParse = queryString.parse
 
-try {
-  qsParse = require('qs').parse
-} catch {
-  console.warn('qs not installed - skipping qs benchmarks')
-}
+describe('URLSearchParams compatibility limits', () => {
+  const accepted = new URLSearchParams()
+  for (let index = 0; index < 1_000; index++) {
+    accepted.append(`key${index}`, 'value')
+  }
 
-try {
-  queryStringParse = require('query-string').parse
-} catch {
-  console.warn('query-string not installed - skipping query-string benchmarks')
-}
+  const rejected = new URLSearchParams(accepted)
+  for (let index = 1_000; index < 100_000; index++) {
+    rejected.append(`key${index}`, 'value')
+  }
+
+  bench('fromSearchParams (1,000 accepted entries)', () => {
+    fromSearchParams(accepted)
+  })
+
+  bench('fromSearchParams (rejects at entry 1,001)', () => {
+    try {
+      fromSearchParams(rejected)
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error
+    }
+  })
+})
 
 describe('Parse: Simple query strings', () => {
   const simple = 'foo=bar&baz=qux&hello=world'

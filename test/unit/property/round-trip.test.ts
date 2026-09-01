@@ -102,6 +102,22 @@ describe('parse + stringify - deterministic generative round trips', () => {
     }
   })
 
+  it('round-trips mixed dot and indexed array paths', () => {
+    const original = {
+      user: { tags: ['a', 'b'] },
+      users: [{ name: 'Alice' }, { name: 'Bob' }],
+      matrix: [['a', 'b'], ['c', 'd']],
+    }
+    const options = {
+      allowDots: true,
+      arrayFormat: 'index' as const,
+      depth: 8,
+      maxDepth: 8,
+    }
+
+    expect(parse(stringify(original, options), options)).toEqual(original)
+  })
+
   it('round-trips generated primitive arrays in all six formats', () => {
     const formats: Array<{
       arrayFormat: ArrayFormat

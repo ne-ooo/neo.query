@@ -129,18 +129,56 @@ export function parseDotKey(key: string): string[] {
  * ```
  */
 export function parseKeySegments(key: string, options: ParseOptions): string[] {
-  // Check for bracket notation first (takes precedence)
-  if (key.includes('[') && key.includes(']')) {
-    return parseBracketKey(key)
+  if (!options.allowDots) {
+    return key.includes('[') && key.includes(']')
+      ? parseBracketKey(key)
+      : [key]
   }
 
-  // Check for dot notation (if allowed)
-  if (options.allowDots && key.includes('.')) {
-    return parseDotKey(key)
+  const segments: string[] = []
+  let current = ''
+  let inBracket = false
+  let previousWasDot = false
+  let justClosedBracket = false
+
+  for (const char of key) {
+    if (char === '[' && !inBracket) {
+      if (current) segments.push(current)
+      current = ''
+      inBracket = true
+      previousWasDot = false
+      justClosedBracket = false
+      continue
+    }
+
+    if (char === ']' && inBracket) {
+      segments.push(current)
+      current = ''
+      inBracket = false
+      previousWasDot = false
+      justClosedBracket = true
+      continue
+    }
+
+    if (char === '.' && !inBracket) {
+      if (current || previousWasDot || segments.length === 0) {
+        segments.push(current)
+      } else if (!justClosedBracket) {
+        segments.push('')
+      }
+      current = ''
+      previousWasDot = true
+      justClosedBracket = false
+      continue
+    }
+
+    current += char
+    previousWasDot = false
+    justClosedBracket = false
   }
 
-  // Simple key (no nesting)
-  return [key]
+  if (current || previousWasDot) segments.push(current)
+  return segments
 }
 
 /**

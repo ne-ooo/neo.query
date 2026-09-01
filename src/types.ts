@@ -8,18 +8,28 @@
 export type QueryValue = string | number | boolean | null | undefined
 
 /**
+ * Any value produced by parsing, including recursively nested arrays
+ */
+export type ParsedValue = QueryValue | ParsedQuery | ParsedValue[]
+
+/**
  * Parsed query object
  * Supports nested objects and arrays
  */
 export type ParsedQuery = {
-  [key: string]: QueryValue | QueryValue[] | ParsedQuery | ParsedQuery[]
+  [key: string]: ParsedValue
 }
+
+/**
+ * Any value accepted by stringification, including recursively nested arrays
+ */
+export type StringifiableValue = QueryValue | StringifiableQuery | StringifiableValue[]
 
 /**
  * Object that can be stringified to a query string
  */
 export type StringifiableQuery = {
-  [key: string]: QueryValue | QueryValue[] | StringifiableQuery | StringifiableQuery[]
+  [key: string]: StringifiableValue
 }
 
 /**
@@ -62,6 +72,15 @@ export interface ParseOptions {
   allowDots?: boolean
 
   /**
+   * Treat semicolons as legacy query-parameter delimiters
+   *
+   * Keep this disabled when interoperating with WHATWG URLSearchParams or
+   * modern HTTP frameworks, which recognize only ampersands as delimiters.
+   * @default false
+   */
+  allowSemicolon?: boolean
+
+  /**
    * Array format to use for parsing
    * @default 'bracket'
    */
@@ -76,7 +95,7 @@ export interface ParseOptions {
 
   /**
    * Maximum nesting depth for objects
-   * Must be a finite non-negative safe integer
+   * Must be a finite integer between 0 and 100
    * @default 5
    */
   depth?: number
@@ -173,7 +192,7 @@ export interface StringifyOptions {
 
   /**
    * Maximum nested object/array depth
-   * Set to Infinity to disable the limit
+   * Must be an integer between 0 and 100
    * @default 20
    */
   maxDepth?: number

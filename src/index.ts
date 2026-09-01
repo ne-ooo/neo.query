@@ -7,7 +7,9 @@
 // Export types
 export type {
   QueryValue,
+  ParsedValue,
   ParsedQuery,
+  StringifiableValue,
   StringifiableQuery,
   ArrayFormat,
   ParseOptions,

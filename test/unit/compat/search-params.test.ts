@@ -270,6 +270,25 @@ describe('fromSearchParams', () => {
     })
   })
 
+  it('should reject parameter-limit overflow while iterating', () => {
+    const params = new URLSearchParams()
+    for (let index = 0; index < 2_000; index++) {
+      params.append(`key${index}`, 'value')
+    }
+
+    expect(() => fromSearchParams(params, { parameterLimit: 10 })).toThrow(
+      'Query parameter count exceeds parameterLimit of 10'
+    )
+  })
+
+  it('should reject encoded input-length overflow while iterating', () => {
+    const params = new URLSearchParams([['value', '你好']])
+
+    expect(() => fromSearchParams(params, { maxInputLength: 10 })).toThrow(
+      'Query string length exceeds maxInputLength of 10'
+    )
+  })
+
   it('should handle invalid input', () => {
     const result1 = fromSearchParams(null as any)
     const result2 = fromSearchParams(undefined as any)
@@ -331,6 +350,17 @@ describe('toSearchParams + fromSearchParams round-trip', () => {
     const result = fromSearchParams(params, { allowDots: true })
 
     expect(result).toEqual(original)
+  })
+
+  it('should round-trip arrays nested in dot notation', () => {
+    const original = {
+      user: { tags: ['a', 'b'] },
+      users: [{ name: 'Alice' }, { name: 'Bob' }],
+    }
+    const options = { allowDots: true, arrayFormat: 'index' as const }
+    const params = toSearchParams(original, options)
+
+    expect(fromSearchParams(params, options)).toEqual(original)
   })
 
   it('should round-trip reserved characters without adding parameters', () => {

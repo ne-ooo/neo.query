@@ -1,6 +1,6 @@
 ---
 name: migrate-from-qs
-description: Migration guide from qs and query-string to neo.query — same parse/stringify API, 62% smaller than qs, 20-40% faster, 6 array formats, pick/exclude utilities, parseUrl/stringifyUrl, URLSearchParams compat, tree-shakeable subpath imports, TypeScript native, zero dependencies
+description: Migration guide from qs and query-string to neo.query — similar parse/stringify API, 6 array formats, pick/exclude utilities, parseUrl/stringifyUrl, URLSearchParams compat, tree-shakeable subpath imports, TypeScript native, zero runtime dependencies
 version: "1.0.0"
 globs:
   - "**/*.ts"
@@ -15,12 +15,10 @@ globs:
 
 | | qs | query-string | neo.query |
 |---|-------|--------------|-----------|
-| **Bundle** | ~43 KB | ~25 KB | ~16.5 KB |
-| **Performance** | Baseline | Similar | 20-40% faster |
 | **Tree-shaking** | No | No | Yes (subpath imports) |
 | **TypeScript** | `@types/qs` | Built-in | Built-in |
 | **ESM** | CommonJS | ESM | ESM + CJS |
-| **Dependencies** | 2 | 3 | Zero |
+| **Runtime dependencies** | Measure installed version | Measure installed version | Zero |
 | **URL utilities** | No | Yes | Yes |
 | **Pick/exclude** | No | Yes | Yes |
 
@@ -87,6 +85,13 @@ qs.stringify(obj, {
   indices: true,            // → arrayFormat: 'index'
 })
 ```
+
+neo.query uses only `&` as the default parameter delimiter. Set
+`allowSemicolon: true` only when migrating a legacy protocol that intentionally
+uses `;`. It throws when `parameterLimit` is exceeded instead of returning a
+silently truncated result, and accepts parser/stringifier depths only through
+100. Benchmark both libraries with representative data instead of relying on
+package-wide speed claims.
 
 ### Key Differences from qs
 
