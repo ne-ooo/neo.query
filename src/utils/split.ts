@@ -35,6 +35,25 @@ export function splitQuery(
   const pairs: string[] = []
   let pairStart = 0
 
+  // Native search skips whole value spans without a JavaScript loop per character.
+  // Keep the bounded scan: split() would allocate every pair before applying limits.
+  if (separators.length === 1) {
+    let index = query.indexOf(separators)
+    while (index !== -1) {
+      const pair = query.slice(pairStart, index)
+      if (!omitEmpty || pair) {
+        pairs.push(pair)
+        if (pairs.length >= limit) return pairs
+      }
+      pairStart = index + 1
+      index = query.indexOf(separators, pairStart)
+    }
+
+    const pair = query.slice(pairStart)
+    if (!omitEmpty || pair) pairs.push(pair)
+    return pairs
+  }
+
   // Scan once so the parser never allocates entries beyond its parameter limit.
   for (let index = 0; index < query.length; index++) {
     const char = query[index]

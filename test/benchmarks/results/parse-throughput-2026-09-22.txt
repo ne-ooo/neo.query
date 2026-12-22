@@ -1,0 +1,105 @@
+neo.query parser throughput, September 22, 2026
+Baseline: 35dd88640a110e3ada12409a1861ccd9f146cb4b (1.0.0)
+Candidate: working tree optimization
+Node.js 26.5.0, macOS 27.0, arm64, Apple M5 Pro, 48 GiB physical memory
+Command: lpm exec vitest bench --run test/benchmarks/parse-throughput.bench.ts --pool=forks --maxWorkers=1 --minWorkers=1
+Latency columns use milliseconds.
+
+BASELINE
+› Executing vitest
+Benchmarking is an experimental feature.
+Breaking changes might not follow SemVer, please pin Vitest's version when using it.
+
+ RUN  v3.2.7 /Users/tolga/Documents/Projects/neo/neo.query
+
+stdout | test/benchmarks/parse-throughput.bench.ts:8:9
+Runtime: Node.js 26.5.0, darwin/arm64
+
+
+ ✓ test/benchmarks/parse-throughput.bench.ts > Parse throughput 4683ms
+     name                                    hz     min     max    mean     p75     p99    p995    p999     rme  samples
+   · 3 flat pairs                    952,974.83  0.0009  0.1130  0.0010  0.0010  0.0013  0.0015  0.0022  ±0.23%   285893
+   · 100 flat pairs                   23,741.05  0.0372  0.1484  0.0421  0.0424  0.0528  0.0607  0.1215  ±0.25%     7123
+   · 1,000 flat pairs                  2,236.01  0.4080  3.1661  0.4472  0.4351  0.6330  0.6423  3.1661  ±1.97%      671
+   · 1,000 bracket items               2,097.55  0.4498  0.6076  0.4767  0.4788  0.5920  0.5929  0.6076  ±0.35%      630
+   · nested mixed query              307,918.81  0.0028  0.1001  0.0032  0.0032  0.0039  0.0041  0.0069  ±0.25%    92376
+   · encoded Unicode and plus signs  734,622.42  0.0012  0.1038  0.0014  0.0014  0.0017  0.0017  0.0020  ±0.22%   220387
+   · long plain value                  2,879.55  0.3322  0.9618  0.3473  0.3513  0.3704  0.3736  0.9618  ±0.43%      864
+   · malformed escapes                90,262.04  0.0100  0.1517  0.0111  0.0111  0.0128  0.0139  0.0285  ±0.18%    27079
+   · semicolon pairs                 954,381.77  0.0009  0.1031  0.0010  0.0010  0.0013  0.0013  0.0015  ±0.19%   286315
+   · custom decoder                  894,378.72  0.0009  2.9027  0.0011  0.0011  0.0014  0.0015  0.0059  ±1.91%   268314
+   · typed comma values              624,135.18  0.0013  3.3310  0.0016  0.0015  0.0020  0.0038  0.0077  ±2.19%   187241
+
+ BENCH  Summary
+
+  semicolon pairs - test/benchmarks/parse-throughput.bench.ts > Parse throughput
+    1.00x faster than 3 flat pairs
+    1.07x faster than custom decoder
+    1.30x faster than encoded Unicode and plus signs
+    1.53x faster than typed comma values
+    3.10x faster than nested mixed query
+    10.57x faster than malformed escapes
+    40.20x faster than 100 flat pairs
+    331.43x faster than long plain value
+    426.82x faster than 1,000 flat pairs
+    455.00x faster than 1,000 bracket items
+
+✓ Done · exited 0 in 5.06s
+
+CANDIDATE
+› Executing vitest
+Benchmarking is an experimental feature.
+Breaking changes might not follow SemVer, please pin Vitest's version when using it.
+
+ RUN  v3.2.7 /Users/tolga/Documents/Projects/neo/neo.query
+
+stdout | test/benchmarks/parse-throughput.bench.ts:8:9
+Runtime: Node.js 26.5.0, darwin/arm64
+
+
+ ✓ test/benchmarks/parse-throughput.bench.ts > Parse throughput 5052ms
+     name                                      hz     min     max    mean     p75     p99    p995    p999     rme  samples
+   · 3 flat pairs                    2,411,094.22  0.0003  0.1343  0.0004  0.0004  0.0006  0.0008  0.0013  ±0.26%   723329
+   · 100 flat pairs                     67,780.33  0.0134  0.1544  0.0148  0.0147  0.0217  0.0289  0.0567  ±0.33%    20335
+   · 1,000 flat pairs                    6,682.99  0.1364  0.3199  0.1496  0.1489  0.2394  0.2844  0.3091  ±0.52%     2005
+   · 1,000 bracket items                 3,957.87  0.2239  0.4701  0.2527  0.2548  0.3903  0.4217  0.4365  ±0.59%     1188
+   · nested mixed query                498,055.35  0.0016  0.5772  0.0020  0.0020  0.0029  0.0034  0.0168  ±0.70%   149417
+   · encoded Unicode and plus signs  1,361,118.43  0.0006  0.1505  0.0007  0.0007  0.0010  0.0012  0.0020  ±0.33%   408336
+   · long plain value                  399,171.59  0.0024  0.1547  0.0025  0.0025  0.0030  0.0032  0.0078  ±0.19%   119752
+   · malformed escapes                  94,087.84  0.0100  0.2251  0.0106  0.0105  0.0153  0.0245  0.0502  ±0.34%    28227
+   · semicolon pairs                 1,864,339.35  0.0004  0.1413  0.0005  0.0005  0.0008  0.0008  0.0014  ±0.28%   559302
+   · custom decoder                  2,078,412.95  0.0003  1.3201  0.0005  0.0005  0.0008  0.0009  0.0019  ±0.95%   623524
+   · typed comma values              1,217,432.21  0.0006  6.4933  0.0008  0.0008  0.0013  0.0024  0.0100  ±4.26%   365230
+
+ BENCH  Summary
+
+  3 flat pairs - test/benchmarks/parse-throughput.bench.ts > Parse throughput
+    1.16x faster than custom decoder
+    1.29x faster than semicolon pairs
+    1.77x faster than encoded Unicode and plus signs
+    1.98x faster than typed comma values
+    4.84x faster than nested mixed query
+    6.04x faster than long plain value
+    25.63x faster than malformed escapes
+    35.57x faster than 100 flat pairs
+    360.78x faster than 1,000 flat pairs
+    609.19x faster than 1,000 bracket items
+
+✓ Done · exited 0 in 5.46s
+
+REPEAT FROM THE FULL SUITE
+Command: lpm exec vitest bench --run --pool=forks --maxWorkers=1 --minWorkers=1
+ ✓ test/benchmarks/parse-throughput.bench.ts > Parse throughput 5039ms
+     name                                      hz     min     max    mean     p75     p99    p995    p999     rme  samples
+   · 3 flat pairs                    2,182,947.56  0.0003  0.1630  0.0005  0.0004  0.0009  0.0015  0.0106  ±0.49%   654885
+   · 100 flat pairs                     53,681.26  0.0138  1.1157  0.0186  0.0176  0.0637  0.0831  0.1424  ±1.25%    16105
+   · 1,000 flat pairs                    6,082.69  0.1405  1.5300  0.1644  0.1630  0.3210  0.3728  0.5563  ±1.24%     1825
+   · 1,000 bracket items                 3,529.92  0.2366  0.7247  0.2833  0.2860  0.5597  0.5946  0.7170  ±1.28%     1059
+   · nested mixed query                479,156.85  0.0017  0.1816  0.0021  0.0020  0.0034  0.0089  0.0238  ±0.55%   143748
+   · encoded Unicode and plus signs  1,366,437.65  0.0006  0.1948  0.0007  0.0007  0.0010  0.0012  0.0028  ±0.35%   409932
+   · long plain value                  397,613.09  0.0024  0.1666  0.0025  0.0025  0.0030  0.0034  0.0162  ±0.24%   119284
+   · malformed escapes                  95,422.39  0.0100  0.2155  0.0105  0.0104  0.0152  0.0213  0.0277  ±0.22%    28627
+   · semicolon pairs                 1,862,824.36  0.0004  0.1560  0.0005  0.0005  0.0007  0.0007  0.0012  ±0.32%   558848
+   · custom decoder                  2,204,029.88  0.0003  0.1534  0.0005  0.0005  0.0006  0.0008  0.0012  ±0.35%   661209
+   · typed comma values              1,306,264.70  0.0006  2.1071  0.0008  0.0008  0.0010  0.0011  0.0028  ±1.41%   391880
+

@@ -11,7 +11,8 @@
 export function defaultDecoder(str: string): string {
   // Query strings use application/x-www-form-urlencoded semantics where
   // literal plus signs represent spaces. Encoded plus signs (%2B) remain +.
-  const normalized = str.replace(/\+/g, ' ')
+  const normalized = str.includes('+') ? str.replace(/\+/g, ' ') : str
+  if (!normalized.includes('%')) return normalized
 
   try {
     return decodeURIComponent(normalized)

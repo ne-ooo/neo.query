@@ -6,6 +6,7 @@ import type { ParsedQuery, ParseOptions, QueryValue } from '../types.js'
 import {
   createSafeRecord,
   hasOwn,
+  isBlockedKeySegment,
   isSafeKeyPath,
 } from '../internal/safe-object.js'
 import { splitQuery, splitPair } from '../utils/split.js'
@@ -210,7 +211,7 @@ export function parse(query: string, options: ParseOptions = {}): ParsedQuery {
     )
   }
   const result = createSafeRecord<ParsedQuery>()
-  const arrayIndices = new WeakMap<ParsedQuery, number>()
+  let arrayIndices: WeakMap<ParsedQuery, number> | undefined
 
   for (const pair of pairs) {
     if (!pair) continue // Skip empty pairs
@@ -219,20 +220,26 @@ export function parse(query: string, options: ParseOptions = {}): ParsedQuery {
 
     // Parse structural syntax before decoding so encoded brackets and dots
     // remain literal key data rather than becoming path delimiters.
-    const nested = isNestedKey(rawKey, opts)
-    const rawSegments = nested ? parseKeySegments(rawKey, opts) : [rawKey]
-    const segments = opts.decode
-      ? rawSegments.map((segment) => decodeValue(segment, opts.decoder))
-      : rawSegments
-
-    const key = segments[0]
-    if (!key || !isSafeKeyPath(segments)) continue
+    let segments: string[] | undefined
+    let key: string | undefined
+    if (isNestedKey(rawKey, opts)) {
+      const rawSegments = parseKeySegments(rawKey, opts)
+      segments = opts.decode
+        ? rawSegments.map((segment) => decodeValue(segment, opts.decoder))
+        : rawSegments
+      key = segments[0]
+      if (!key || !isSafeKeyPath(segments)) continue
+      arrayIndices ??= new WeakMap<ParsedQuery, number>()
+    } else {
+      key = opts.decode ? decodeValue(rawKey, opts.decoder) : rawKey
+      if (!key || isBlockedKeySegment(key)) continue
+    }
 
     for (const rawPart of splitRawValues(rawKey, rawValue, opts)) {
       const value = opts.decode ? decodeValue(rawPart, opts.decoder) : rawPart
       const parsedValue = parseType(value, opts)
 
-      if (nested) {
+      if (segments) {
         setNestedValue(result, segments, parsedValue, 0, opts.depth, arrayIndices)
       } else {
         setSimpleValue(result, key, parsedValue)
@@ -240,8 +247,6 @@ export function parse(query: string, options: ParseOptions = {}): ParsedQuery {
     }
   }
 
-  // Post-process to convert numeric-indexed objects to arrays
-  const processed = postProcessArrays(result)
-
-  return processed
+  // Only nested paths create objects that need numeric-index conversion.
+  return arrayIndices ? postProcessArrays(result) : result
 }
