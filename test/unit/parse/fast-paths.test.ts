@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { defaultDecoder } from '../../../src/parse/decoder.js'
 import { parse } from '../../../src/parse/parse.js'
+import { parseType } from '../../../src/parse/type-parser.js'
 
 describe('decoding without unnecessary URI conversion', () => {
   it.each([
@@ -85,8 +86,116 @@ describe('flat and nested parse paths', () => {
   it('preserves depth flattening and semicolon array separators', () => {
     expect(parse('user[tags][0]=first&user[tags][1]=second', { depth: 1 }))
       .toEqual({ user: { 'tags.0': 'first', 'tags.1': 'second' } })
+    expect(parse('user[tags][0]=first', { depth: 0 }))
+      .toEqual({ 'user.tags.0': 'first' })
     expect(parse('items=first;second&other=last', {
       allowSemicolon: true, arrayFormat: 'separator', arraySeparator: ';',
     })).toEqual({ items: ['first', 'second'], other: 'last' })
+  })
+
+  it('handles malformed bracket keys, large numeric indices, and parameterLimit without custom decoder', () => {
+    expect(parse.length).toBe(1)
+    expect(parse('a]b[c]=1')).toEqual({ ab: { c: '1' } })
+    expect(parse('a][b]=1')).toEqual({ a: { b: '1' } })
+    expect(parse('items[4294967296]=second&items[4294967295]=first'))
+      .toEqual({ items: ['first', 'second'] })
+    expect(parse('items[1000000000000000]=big&items[0]=small'))
+      .toEqual({ items: ['small', 'big'] })
+    expect(parse('items[01]=leading-zero')).toEqual({ items: { '01': 'leading-zero' } })
+    expect(parse('user[tags][]=a|b', {
+      arrayFormat: 'bracket-separator',
+      arraySeparator: '|',
+    })).toEqual({ user: { tags: ['a', 'b'] } })
+    expect(parse('user[name]=a%20b', { decode: false }))
+      .toEqual({ user: { name: 'a%20b' } })
+    expect(() => parse('a=1&b=2&c=3', { parameterLimit: 2 }))
+      .toThrow('Query parameter count exceeds parameterLimit of 2')
+    expect(() => parse('a=1;b=2;c=3', { allowSemicolon: true, parameterLimit: 2 }))
+      .toThrow('Query parameter count exceeds parameterLimit of 2')
+    expect(parse('inf=Infinity&neg=-Infinity&sci=1E%2B3&bad=1e', { parseNumbers: true }))
+      .toEqual({ inf: Infinity, neg: -Infinity, sci: 1000, bad: '1e' })
+    expect(() => parseType(42 as unknown as string, { parseNumbers: true })).toThrow(TypeError)
+    expect(parseType(undefined as unknown as string, { parseNumbers: true })).toBeUndefined()
+  })
+
+  it('prevents MAX_SAFE_INTEGER cursor stalls, enforces early parameterLimit, and stays linear on valueless queries', () => {
+    // Cursor must preserve HEAD's numeric increment whenever it advances
+    // (e.g. 9007199254740994 + 1 rounds to 9007199254740996 -> valid array)
+    // and transition to BigInt only when float64 increment would stall.
+    expect(
+      parse('items[9007199254740994]=a&items[]=b')
+    ).toEqual({ items: ['a', 'b'] })
+    expect(
+      parse('items[9007199254740991]=a&items[]=b')
+    ).toEqual({ items: ['a', 'b'] })
+    expect(
+      parse('items[9007199254740991]=a&items[]=b&items[]=c')
+    ).toEqual({
+      items: {
+        '9007199254740991': 'a',
+        '9007199254740992': 'b',
+        '9007199254740993': 'c',
+      },
+    })
+    expect(
+      parse('items[9007199254740992]=a&items[]=b')
+    ).toEqual({
+      items: {
+        '9007199254740992': 'a',
+        '9007199254740993': 'b',
+      },
+    })
+
+    // Early parameterLimit rejection before processing any pair (even with huge indices)
+    expect(() =>
+      parse('items[9007199254740992]=a&items[]=b&c=3', { parameterLimit: 2 })
+    ).toThrow('Query parameter count exceeds parameterLimit of 2')
+
+    // Linear time on large valueless queries (no '=' anywhere)
+    const valueless = Array.from({ length: 10_000 }, (_, i) => `k${i}`).join('&')
+    const parsedValueless = parse(valueless, {
+      parameterLimit: Number.POSITIVE_INFINITY,
+      maxInputLength: Number.POSITIVE_INFINITY,
+    })
+    expect(Object.keys(parsedValueless)).toHaveLength(10_000)
+    expect(parsedValueless.k0).toBe('')
+    expect(parsedValueless.k9999).toBe('')
+  })
+
+  it('preserves own-enumerable option spread semantics (ignores inherited options, validates explicit undefined/null)', () => {
+    const inherited = Object.create({
+      parameterLimit: Number.POSITIVE_INFINITY,
+      decode: false,
+    }) as Record<string, unknown>
+    expect(() => parse('a=1&b=2&c=3', { ...inherited, parameterLimit: 2 })).toThrow(RangeError)
+    expect(parse('a=hello%20world', inherited)).toEqual({ a: 'hello world' })
+    expect(() => parse('a=1&b=2', Object.assign(Object.create({ parameterLimit: Number.POSITIVE_INFINITY }), { parameterLimit: 1 }))).toThrow(RangeError)
+    expect(() => parse('a=1', { parameterLimit: undefined as unknown as number })).toThrow(RangeError)
+    expect(() => parse('a=1', { depth: null as unknown as number })).toThrow(RangeError)
+  })
+
+  it('preserves parity when a custom decoder returns non-string key segments', () => {
+    expect(
+      parse('a[1]=x', {
+        decoder: (s) => (s === '1' ? (1 as unknown as string) : s),
+      })
+    ).toEqual({ a: ['x'] })
+
+    expect(
+      parse('a[b]=x', {
+        depth: 1,
+        decoder: (s) => (s === 'b' ? (undefined as unknown as string) : s),
+      })
+    ).toEqual({ a: { '': 'x' } })
+
+    const sparseParsed = parse('a[b]=x', {
+      decoder: (s) => (s === 'x' ? (Array.from({ length: 0 }).concat(Array(2)) as unknown as string) : s),
+    })
+    const nested = sparseParsed.a as Record<string, unknown>
+    const arr = nested.b as unknown[]
+    expect(Array.isArray(arr)).toBe(true)
+    expect(arr.length).toBe(2)
+    expect(0 in arr).toBe(false)
+    expect(1 in arr).toBe(false)
   })
 })

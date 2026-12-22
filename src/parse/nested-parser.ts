@@ -55,34 +55,67 @@ export function isNestedKey(key: string, options: ParseOptions): boolean {
  * ```
  */
 export function parseBracketKey(key: string): string[] {
+  if (typeof key !== 'string') {
+    return parseBracketKeyFallback(key)
+  }
+  const segments: string[] = []
+  const len = key.length
+  let inBracket = false
+  let segStart = 0
+
+  for (let i = 0; i < len; i++) {
+    const code = key.charCodeAt(i)
+
+    if (code === 0x5b) { // '['
+      if (i > segStart) {
+        segments.push(key.slice(segStart, i))
+      }
+      segStart = i + 1
+      inBracket = true
+    } else if (code === 0x5d) { // ']'
+      if (inBracket) {
+        segments.push(key.slice(segStart, i))
+        segStart = i + 1
+        inBracket = false
+      } else {
+        // Standalone ']' outside brackets is ignored; match original char-skipping
+        // only by building if non-bracket chars surround it.
+        return parseBracketKeyFallback(key)
+      }
+    }
+  }
+
+  if (len > segStart) {
+    segments.push(key.slice(segStart))
+  }
+
+  return segments
+}
+
+function parseBracketKeyFallback(key: string): string[] {
   const segments: string[] = []
   let current = ''
   let inBracket = false
 
   for (let i = 0; i < key.length; i++) {
     const char = key[i]
-
     if (char === '[') {
-      // Start of bracket
       if (current) {
         segments.push(current)
         current = ''
       }
       inBracket = true
     } else if (char === ']') {
-      // End of bracket
       if (inBracket) {
         segments.push(current)
         current = ''
         inBracket = false
       }
     } else {
-      // Regular character
       current += char
     }
   }
 
-  // Add remaining segment if any
   if (current) {
     segments.push(current)
   }
@@ -207,84 +240,118 @@ export function setNestedValue(
   value: QueryValue,
   depth: number,
   maxDepth: number,
-  arrayIndices: WeakMap<ParsedQuery, number> = new WeakMap()
+  arrayIndices: WeakMap<ParsedQuery, number | bigint> = new WeakMap()
 ): void {
-  // Depth limit check
-  if (depth >= maxDepth) {
-    // Exceeded max depth, set as flat key
-    const flatKey = segments.join('.')
-    obj[flatKey] = value
+  const segCount = segments.length
+  let target = obj
+  let currentDepth = depth
+  let segIndex = 0
+
+  while (segIndex < segCount - 1) {
+    if (currentDepth >= maxDepth) {
+      const flatKey = segIndex === 0
+        ? segments.join('.')
+        : segments.slice(segIndex).join('.')
+      target[flatKey] = value
+      return
+    }
+
+    const key = segments[segIndex]!
+    let current = hasOwn(target, key) ? target[key] : undefined
+
+    if (typeof current !== 'object' || current === null || Array.isArray(current)) {
+      current = createSafeRecord<ParsedQuery>()
+      target[key] = current
+    }
+
+    target = current as ParsedQuery
+    currentDepth += 1
+    segIndex += 1
+  }
+
+  if (currentDepth >= maxDepth) {
+    const seg = segments[segIndex]
+    const flatKey = typeof seg === 'string'
+      ? seg
+      : segIndex === 0
+        ? segments.join('.')
+        : segments.slice(segIndex).join('.')
+    target[flatKey] = value
     return
   }
 
-  // Base case: single segment
-  if (segments.length === 1) {
-    const key = segments[0]!
+  const key = segments[segIndex]!
 
-    // Handle array push (empty bracket)
-    if (key === '') {
-      // Maintain a cursor instead of scanning every existing index per value.
-      let nextIndex = arrayIndices.get(obj) ?? 0
-      while (hasOwn(obj, String(nextIndex))) nextIndex++
-      obj[String(nextIndex)] = value
-      arrayIndices.set(obj, nextIndex + 1)
-    } else {
-      // Check if value already exists
-      if (hasOwn(obj, key)) {
-        const existing = obj[key]
-
-        // Nested structures always win over scalar values, independent of order.
-        if (typeof existing === 'object' && existing !== null && !Array.isArray(existing)) {
+  // Handle array push (empty bracket)
+  if (key === '') {
+    // Maintain a cursor instead of scanning every existing index per value.
+    // Preserve HEAD's numeric increment whenever it advances, falling back to
+    // BigInt only when IEEE-754 precision would stall `nextIndex + 1`.
+    const stored = arrayIndices.get(target) ?? 0
+    if (typeof stored === 'number') {
+      let nextIndex = stored
+      while (hasOwn(target, String(nextIndex))) {
+        const advanced = nextIndex + 1
+        if (advanced === nextIndex) {
+          let bigIndex = BigInt(nextIndex) + 1n
+          while (hasOwn(target, String(bigIndex))) {
+            bigIndex += 1n
+          }
+          target[String(bigIndex)] = value
+          arrayIndices.set(target, bigIndex + 1n)
           return
         }
-
-        // Convert to array if not already
-        if (Array.isArray(existing)) {
-          ;(existing as QueryValue[]).push(value)
-        } else {
-          obj[key] = [existing as QueryValue, value] as QueryValue[]
-        }
-      } else {
-        obj[key] = value
+        nextIndex = advanced
       }
-
-      if (isArrayIndex(key)) {
-        const nextIndex = Number(key) + 1
-        arrayIndices.set(obj, Math.max(arrayIndices.get(obj) ?? 0, nextIndex))
-      }
+      target[String(nextIndex)] = value
+      const after = nextIndex + 1
+      arrayIndices.set(target, after > nextIndex ? after : BigInt(nextIndex) + 1n)
+      return
     }
+    let bigIndex = stored
+    while (hasOwn(target, String(bigIndex))) {
+      bigIndex += 1n
+    }
+    target[String(bigIndex)] = value
+    arrayIndices.set(target, bigIndex + 1n)
     return
   }
 
-  // Recursive case: multiple segments
-  const [currentSegment, ...restSegments] = segments
-  const key = currentSegment!
+  if (hasOwn(target, key)) {
+    const existing = target[key]
 
-  // Check if current segment exists
-  if (!hasOwn(obj, key)) {
-    // Create new nested object
-    obj[key] = createSafeRecord<ParsedQuery>()
+    // Nested structures always win over scalar values, independent of order.
+    if (typeof existing === 'object' && existing !== null && !Array.isArray(existing)) {
+      return
+    }
+
+    if (Array.isArray(existing)) {
+      ;(existing as QueryValue[]).push(value)
+    } else {
+      target[key] = [existing as QueryValue, value] as QueryValue[]
+    }
+  } else {
+    target[key] = value
   }
 
-  // Get current value
-  let current = obj[key]
-
-  // Ensure current is an object (not array or primitive)
-  if (typeof current !== 'object' || current === null || Array.isArray(current)) {
-    // Replace with new object
-    current = createSafeRecord<ParsedQuery>()
-    obj[key] = current
+  if (isArrayIndex(key)) {
+    const currentCursor = arrayIndices.get(target) ?? 0
+    const n = Number(key)
+    const nextNum = n + 1
+    if (nextNum > n) {
+      if (typeof currentCursor === 'number') {
+        if (nextNum > currentCursor) arrayIndices.set(target, nextNum)
+      } else if (BigInt(nextNum) > currentCursor) {
+        arrayIndices.set(target, nextNum)
+      }
+    } else {
+      const nextBig = BigInt(key) + 1n
+      const curBig = typeof currentCursor === 'bigint'
+        ? currentCursor
+        : BigInt(currentCursor)
+      if (nextBig > curBig) arrayIndices.set(target, nextBig)
+    }
   }
-
-  // Recursively set nested value
-  setNestedValue(
-    current as ParsedQuery,
-    restSegments,
-    value,
-    depth + 1,
-    maxDepth,
-    arrayIndices
-  )
 }
 
 /**
@@ -302,72 +369,97 @@ export function setNestedValue(
  * ```
  */
 export function isArrayIndex(key: string): boolean {
-  if (!key) return false
+  if (typeof key !== 'string') {
+    const num = parseInt(key as unknown as string, 10)
+    return !Number.isNaN(num) && String(num) === (key as unknown as string) && num >= 0
+  }
+  const len = key.length
+  if (len === 0) return false
+
+  const c0 = key.charCodeAt(0)
+  if (len === 1) {
+    return c0 >= 0x30 && c0 <= 0x39
+  }
+  if (c0 < 0x31 || c0 > 0x39) return false
+
+  for (let i = 1; i < len; i++) {
+    const c = key.charCodeAt(i)
+    if (c < 0x30 || c > 0x39) return false
+  }
+
+  if (len <= 15) return true
 
   const num = parseInt(key, 10)
   return !Number.isNaN(num) && String(num) === key && num >= 0
 }
 
-/**
- * Check if an object should be converted to an array
- *
- * @param obj - Object to check
- * @returns true if object has only numeric indices
- *
- * @example
- * ```ts
- * shouldConvertToArray({ 0: 'a', 1: 'b', 2: 'c' })  // => true
- * shouldConvertToArray({ 0: 'a', name: 'b' })       // => false
- * shouldConvertToArray({})                          // => false
- * ```
- */
-export function shouldConvertToArray(obj: ParsedQuery): boolean {
-  const keys = Object.keys(obj)
+function convertKeysToArray(
+  obj: ParsedQuery,
+  keys: string[]
+): ParsedQuery[string][] {
+  const len = keys.length
+  let needsSort = false
+  for (let i = 0; i < len; i++) {
+    // ECMAScript OrdinaryOwnPropertyKeys already orders canonical array indices
+    // (< 2^32 - 1) in ascending numeric order; any key with length <= 9 is
+    // strictly below 10^9 < 2^32 - 1.
+    if (keys[i]!.length >= 10) {
+      needsSort = true
+      break
+    }
+  }
 
-  if (keys.length === 0) return false
+  if (needsSort) {
+    // Compare canonical base-10 integer strings (no leading zeros) without
+    // losing precision above Number.MAX_SAFE_INTEGER.
+    keys.sort((a, b) => (a.length !== b.length ? a.length - b.length : a < b ? -1 : a > b ? 1 : 0))
+  }
 
-  // All keys must be numeric indices
-  return keys.every((key) => isArrayIndex(key))
-}
-
-/**
- * Convert an object with numeric indices to an array
- *
- * @param obj - Object to convert
- * @returns Array with values in index order
- *
- * @example
- * ```ts
- * convertToArray({ 0: 'a', 1: 'b', 2: 'c' })
- * // => ['a', 'b', 'c']
- *
- * convertToArray({ 2: 'c', 0: 'a', 1: 'b' })
- * // => ['a', 'b', 'c']  (sorted by index)
- * ```
- */
-export function convertToArray(obj: ParsedQuery): ParsedQuery[string][] {
-  const keys = Object.keys(obj).map(Number).sort((a, b) => a - b)
-  return keys.map((key) => postProcessValue(obj[String(key)]!))
+  const result: ParsedQuery[string][] = []
+  for (let i = 0; i < len; i++) {
+    result.push(postProcessValue(obj[keys[i]!]!))
+  }
+  return result
 }
 
 function postProcessValue(value: ParsedQuery[string]): ParsedQuery[string] {
+  if (typeof value !== 'object' || value === null) {
+    return value
+  }
+
   if (Array.isArray(value)) {
-    return value.map((item) => {
-      if (typeof item === 'object' && item !== null) {
-        return postProcessArrays(item as ParsedQuery)
-      }
-      return item
-    }) as ParsedQuery[string]
+    return value.map((item) =>
+      typeof item === 'object' && item !== null
+        ? postProcessArrays(item as ParsedQuery)
+        : item
+    ) as ParsedQuery[string]
   }
 
-  if (typeof value === 'object' && value !== null) {
-    const nested = value as ParsedQuery
-    return shouldConvertToArray(nested)
-      ? convertToArray(nested) as ParsedQuery[string]
-      : postProcessArrays(nested)
+  const nested = value as ParsedQuery
+  const keys = Object.keys(nested)
+  const len = keys.length
+  if (len === 0) {
+    return createSafeRecord<ParsedQuery>()
   }
 
-  return value
+  let allArrayIndices = true
+  for (let i = 0; i < len; i++) {
+    if (!isArrayIndex(keys[i]!)) {
+      allArrayIndices = false
+      break
+    }
+  }
+
+  if (allArrayIndices) {
+    return convertKeysToArray(nested, keys) as ParsedQuery[string]
+  }
+
+  const result = createSafeRecord<ParsedQuery>()
+  for (let i = 0; i < len; i++) {
+    const key = keys[i]!
+    result[key] = postProcessValue(nested[key]!) as ParsedQuery[string]
+  }
+  return result
 }
 
 /**
@@ -378,11 +470,11 @@ function postProcessValue(value: ParsedQuery[string]): ParsedQuery[string] {
  */
 export function postProcessArrays(obj: ParsedQuery): ParsedQuery {
   const result = createSafeRecord<ParsedQuery>()
+  const keys = Object.keys(obj)
 
-  for (const key of Object.keys(obj)) {
-    const value = obj[key]
-
-    result[key] = postProcessValue(value!) as ParsedQuery[string]
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i]!
+    result[key] = postProcessValue(obj[key]!) as ParsedQuery[string]
   }
 
   return result

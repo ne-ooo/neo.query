@@ -20,9 +20,11 @@ import {
 } from './nested-parser.js'
 
 /**
- * Default parse options
+ * Default parse options (frozen singleton reused when no options are passed)
  */
-const DEFAULT_OPTIONS: Required<Omit<ParseOptions, 'decoder'>> = {
+const DEFAULT_EMPTY_OPTIONS: ParseOptions = /* @__PURE__ */ Object.freeze({})
+
+const DEFAULT_OPTIONS: Required<ParseOptions> = /* @__PURE__ */ Object.freeze({
   parseNumbers: false,
   parseBooleans: false,
   parseNulls: false,
@@ -34,7 +36,8 @@ const DEFAULT_OPTIONS: Required<Omit<ParseOptions, 'decoder'>> = {
   parameterLimit: 1000,
   maxInputLength: 100_000,
   decode: true,
-}
+  decoder: undefined,
+}) as unknown as Required<ParseOptions>
 
 const MAX_PARSE_DEPTH = 100
 
@@ -95,8 +98,12 @@ function getPairScanLimit(parameterLimit: number): number {
 }
 
 export function normalizeParseOptions(
-  options: ParseOptions = {}
+  options: ParseOptions = DEFAULT_EMPTY_OPTIONS
 ): Required<ParseOptions> {
+  if (options === DEFAULT_EMPTY_OPTIONS || options === DEFAULT_OPTIONS) {
+    return DEFAULT_OPTIONS
+  }
+
   const normalized: Required<ParseOptions> = {
     ...DEFAULT_OPTIONS,
     ...options,
@@ -156,6 +163,67 @@ function setSimpleValue(
   }
 }
 
+function processPair(
+  rawKey: string,
+  rawValue: string,
+  result: ParsedQuery,
+  opts: Required<ParseOptions>,
+  hasTypeParsing: boolean,
+  hasAggregateFormat: boolean,
+  arrayIndices: WeakMap<ParsedQuery, number | bigint> | undefined
+): WeakMap<ParsedQuery, number | bigint> | undefined {
+  // Parse structural syntax before decoding so encoded brackets and dots
+  // remain literal key data rather than becoming path delimiters.
+  const decode = opts.decode
+  const decoder = opts.decoder
+
+  if (isNestedKey(rawKey, opts)) {
+    const rawSegments = parseKeySegments(rawKey, opts)
+    const segments = decode
+      ? rawSegments.map((segment) => decodeValue(segment, decoder))
+      : rawSegments
+    const key = segments[0]
+    if (!key || !isSafeKeyPath(segments)) return arrayIndices
+
+    const indices = arrayIndices ?? new WeakMap<ParsedQuery, number | bigint>()
+
+    if (!hasAggregateFormat) {
+      const value = decode ? decodeValue(rawValue, decoder) : rawValue
+      const parsedValue = hasTypeParsing ? parseType(value, opts) : value
+      setNestedValue(result, segments, parsedValue, 0, opts.depth, indices)
+      return indices
+    }
+
+    const parts = splitRawValues(rawKey, rawValue, opts)
+    for (let i = 0; i < parts.length; i++) {
+      const rawPart = parts[i]!
+      const value = decode ? decodeValue(rawPart, decoder) : rawPart
+      const parsedValue = hasTypeParsing ? parseType(value, opts) : value
+      setNestedValue(result, segments, parsedValue, 0, opts.depth, indices)
+    }
+    return indices
+  }
+
+  const key = decode ? decodeValue(rawKey, decoder) : rawKey
+  if (!key || isBlockedKeySegment(key)) return arrayIndices
+
+  if (!hasAggregateFormat) {
+    const value = decode ? decodeValue(rawValue, decoder) : rawValue
+    const parsedValue = hasTypeParsing ? parseType(value, opts) : value
+    setSimpleValue(result, key, parsedValue)
+    return arrayIndices
+  }
+
+  const parts = splitRawValues(rawKey, rawValue, opts)
+  for (let i = 0; i < parts.length; i++) {
+    const rawPart = parts[i]!
+    const value = decode ? decodeValue(rawPart, decoder) : rawPart
+    const parsedValue = hasTypeParsing ? parseType(value, opts) : value
+    setSimpleValue(result, key, parsedValue)
+  }
+  return arrayIndices
+}
+
 /**
  * Parse a query string into an object
  *
@@ -175,76 +243,142 @@ function setSimpleValue(
  * // => { active: true }
  * ```
  */
-export function parse(query: string, options: ParseOptions = {}): ParsedQuery {
+export function parse(
+  query: string,
+  options: ParseOptions = DEFAULT_EMPTY_OPTIONS
+): ParsedQuery {
   const opts = normalizeParseOptions(options)
 
   // Strip leading ? or #
   let queryStr = query
-  if (queryStr.startsWith('?') || queryStr.startsWith('#')) {
+  const firstCode = queryStr.charCodeAt(0)
+  if (firstCode === 0x3f || firstCode === 0x23) { // '?' or '#'
     queryStr = queryStr.slice(1)
   }
 
-  // Empty query string returns empty object
-  if (!queryStr) {
+  const queryLen = queryStr.length
+  if (queryLen === 0) {
     return createSafeRecord<ParsedQuery>()
   }
 
-  if (queryStr.length > opts.maxInputLength) {
+  if (queryLen > opts.maxInputLength) {
     throw new RangeError(
       `Query string length exceeds maxInputLength of ${opts.maxInputLength}`
     )
   }
 
-  // Split query string into key-value pairs
+  const separators = getPairSeparators(opts)
+  const parameterLimit = opts.parameterLimit
+  const hasTypeParsing = opts.parseNumbers || opts.parseBooleans || opts.parseNulls
+  const hasAggregateFormat = (
+    opts.arrayFormat === 'comma'
+    || opts.arrayFormat === 'separator'
+    || opts.arrayFormat === 'bracket-separator'
+  )
+
+  const result = createSafeRecord<ParsedQuery>()
+  let arrayIndices: WeakMap<ParsedQuery, number | bigint> | undefined
+
+  // Single-pass scan for standard '&' separator without custom decoder side effects:
+  // avoids allocating intermediate pairs[] and [rawKey, rawValue] tuple arrays.
+  if (separators.length === 1 && opts.decoder === undefined) {
+    // A string of length L has at most floor((L + 1) / 2) non-empty pairs.
+    // Only pre-check the count when the input is long enough to possibly exceed
+    // parameterLimit, ensuring early rejection before processing any pair.
+    if (
+      parameterLimit !== Number.POSITIVE_INFINITY
+      && Math.floor((queryLen + 1) / 2) > parameterLimit
+    ) {
+      let count = 0
+      let scanStart = 0
+      while (scanStart <= queryLen) {
+        const sep = queryStr.indexOf(separators, scanStart)
+        const end = sep === -1 ? queryLen : sep
+        if (end > scanStart) {
+          count += 1
+          if (count > parameterLimit) {
+            throw new RangeError(
+              `Query parameter count exceeds parameterLimit of ${parameterLimit}`
+            )
+          }
+        }
+        if (sep === -1) break
+        scanStart = sep + 1
+      }
+    }
+
+    let pairStart = 0
+    let nextEq = queryStr.indexOf('=')
+
+    while (pairStart <= queryLen) {
+      const nextSep = queryStr.indexOf(separators, pairStart)
+      const pairEnd = nextSep === -1 ? queryLen : nextSep
+
+      if (pairEnd > pairStart) {
+        // Advance cached '=' position monotonically so valueless queries stay O(N).
+        if (nextEq !== -1 && nextEq < pairStart) {
+          nextEq = queryStr.indexOf('=', pairStart)
+        }
+
+        let rawKey: string
+        let rawValue: string
+        if (nextEq === -1 || nextEq >= pairEnd) {
+          rawKey = queryStr.slice(pairStart, pairEnd)
+          rawValue = ''
+        } else {
+          rawKey = queryStr.slice(pairStart, nextEq)
+          rawValue = queryStr.slice(nextEq + 1, pairEnd)
+        }
+
+        arrayIndices = processPair(
+          rawKey,
+          rawValue,
+          result,
+          opts,
+          hasTypeParsing,
+          hasAggregateFormat,
+          arrayIndices
+        )
+      }
+
+      if (nextSep === -1) break
+      pairStart = nextSep + 1
+    }
+
+    return arrayIndices ? postProcessArrays(result) : result
+  }
+
+  // Fallback path for multi-char separators or custom decoders (preserves exact
+  // pre-validation of parameterLimit before invoking any custom decoder).
   const pairs = splitQuery(
     queryStr,
-    getPairScanLimit(opts.parameterLimit),
-    getPairSeparators(opts),
+    getPairScanLimit(parameterLimit),
+    separators,
     true
   )
   if (
-    opts.parameterLimit !== Number.POSITIVE_INFINITY
-    && pairs.length > opts.parameterLimit
+    parameterLimit !== Number.POSITIVE_INFINITY
+    && pairs.length > parameterLimit
   ) {
     throw new RangeError(
-      `Query parameter count exceeds parameterLimit of ${opts.parameterLimit}`
+      `Query parameter count exceeds parameterLimit of ${parameterLimit}`
     )
   }
-  const result = createSafeRecord<ParsedQuery>()
-  let arrayIndices: WeakMap<ParsedQuery, number> | undefined
 
-  for (const pair of pairs) {
-    if (!pair) continue // Skip empty pairs
+  for (let i = 0; i < pairs.length; i++) {
+    const pair = pairs[i]!
+    if (!pair) continue
 
     const [rawKey, rawValue] = splitPair(pair)
-
-    // Parse structural syntax before decoding so encoded brackets and dots
-    // remain literal key data rather than becoming path delimiters.
-    let segments: string[] | undefined
-    let key: string | undefined
-    if (isNestedKey(rawKey, opts)) {
-      const rawSegments = parseKeySegments(rawKey, opts)
-      segments = opts.decode
-        ? rawSegments.map((segment) => decodeValue(segment, opts.decoder))
-        : rawSegments
-      key = segments[0]
-      if (!key || !isSafeKeyPath(segments)) continue
-      arrayIndices ??= new WeakMap<ParsedQuery, number>()
-    } else {
-      key = opts.decode ? decodeValue(rawKey, opts.decoder) : rawKey
-      if (!key || isBlockedKeySegment(key)) continue
-    }
-
-    for (const rawPart of splitRawValues(rawKey, rawValue, opts)) {
-      const value = opts.decode ? decodeValue(rawPart, opts.decoder) : rawPart
-      const parsedValue = parseType(value, opts)
-
-      if (segments) {
-        setNestedValue(result, segments, parsedValue, 0, opts.depth, arrayIndices)
-      } else {
-        setSimpleValue(result, key, parsedValue)
-      }
-    }
+    arrayIndices = processPair(
+      rawKey,
+      rawValue,
+      result,
+      opts,
+      hasTypeParsing,
+      hasAggregateFormat,
+      arrayIndices
+    )
   }
 
   // Only nested paths create objects that need numeric-index conversion.

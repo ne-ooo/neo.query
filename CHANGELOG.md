@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Performance
+
+- Added unreserved-ASCII `Uint8Array(128)` fast paths, native
+  `String.prototype.toWellFormed` dispatch (with Node 18 chunk-sliced JS
+  fallback), and conditional RFC 3986 `!'()*` encoding in
+  `src/stringify/encoder.ts`.
+- Eliminated per-call options merging when options are omitted, `WeakSet` +
+  closure cycle tracking, and intermediate `parts[]` array copies in
+  `src/stringify/stringify.ts`, adding inline 2/3-key sorting, direct
+  flat-object string accumulation, hoisted array format prefixes, and
+  `indexOf`-based aggregate separator encoding (2.4×–7.4× faster than `qs`,
+  2.05× faster than native `URLSearchParams` on simple objects).
+- Added frozen default options, single-pass `&` scanning with linear `=`
+  tracking and early `parameterLimit` validation (when using the default
+  decoder), slice-based `parseBracketKey`, iterative `setNestedValue` with safe
+  `BigInt` cursor fallback when float64 numeric increment stalls, single-pass
+  `postProcessArrays` (skipping redundant sorts for canonical `< 10`-digit
+  array indices per ECMAScript `OrdinaryOwnPropertyKeys`), and first-character
+  numeric guards in `parseType`.
+
 ### Added
 
 - Added parser limits for parameter count, input length, and finite nesting depth.

@@ -4,6 +4,8 @@
 
 import type { ParseOptions, QueryValue } from '../types.js'
 
+const SCIENTIFIC_NOTATION_REGEX = /^-?\d+\.?\d*e[+-]?\d+$/i
+
 /**
  * Parse a string value to its appropriate type based on options
  *
@@ -33,23 +35,32 @@ export function parseType(value: string, options: ParseOptions): QueryValue {
 
   // Parse numbers
   if (options.parseNumbers) {
-    // Check if value is a valid number (including negative, decimal, scientific notation)
-    const num = Number(value)
-
-    // Only parse if:
-    // - Not NaN
-    // - Not empty string (which becomes 0)
-    // - Value matches the parsed number when converted back to string
-    //   OR value is in scientific notation (e.g., '1e3', '1.5e2')
-    if (!Number.isNaN(num) && value.trim() !== '') {
-      // Check if it's a valid number either by:
-      // 1. String representation matches (exact match)
-      // 2. Or it's in scientific notation format
-      const isExactMatch = String(num) === value
-      const isScientificNotation = /^-?\d+\.?\d*e[+-]?\d+$/i.test(value)
-
-      if (isExactMatch || isScientificNotation) {
-        return num
+    if (typeof value === 'string') {
+      if (value.length > 0) {
+        const c0 = value.charCodeAt(0)
+        // Only strings starting with '-', '0'-'9', or 'I' ('Infinity') can match
+        // String(Number(value)) === value or SCIENTIFIC_NOTATION_REGEX.
+        if (c0 === 0x2d || (c0 >= 0x30 && c0 <= 0x39) || c0 === 0x49) {
+          const num = Number(value)
+          if (!Number.isNaN(num)) {
+            if (String(num) === value) {
+              return num
+            }
+            if (
+              (value.indexOf('e') !== -1 || value.indexOf('E') !== -1)
+              && SCIENTIFIC_NOTATION_REGEX.test(value)
+            ) {
+              return num
+            }
+          }
+        }
+      }
+    } else {
+      const num = Number(value)
+      if (!Number.isNaN(num) && (value as string).trim() !== '') {
+        if (String(num) === (value as unknown) || SCIENTIFIC_NOTATION_REGEX.test(value)) {
+          return num
+        }
       }
     }
   }
